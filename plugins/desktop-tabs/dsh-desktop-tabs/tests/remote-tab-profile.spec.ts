@@ -115,7 +115,6 @@ assert.equal(mod.remoteDeviceName('   '), '远程标签', 'a blank title falls b
   assert.equal(profile.profileDir, join(childHome, 'profiles', 'remote-tab'), 'the profile lives under the child home')
   assert.ok(existsSync(profile.packagePath), 'the child package.json is written')
   assert.ok(existsSync(profile.patchPath), 'the child cordis.patch.yml is written')
-  assert.deepEqual(calls.prepared, [{ parentProfileDir: fixture.parentProfile, runtimeDir: fixture.runtimeDir }], 'the provider prepares the parent profile')
   assert.deepEqual(calls.patchRequests, ['https://dsh.example.test'], 'the provider renders the patch for the resolved server URL')
   assert.deepEqual(
     profile.bundles,

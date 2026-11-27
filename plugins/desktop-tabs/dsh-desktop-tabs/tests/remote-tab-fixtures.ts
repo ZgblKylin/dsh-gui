@@ -110,7 +110,6 @@ export function cleanup(fixture: Fixture): void {
 export interface ProviderCalls {
   readonly identityArgs: { childHome: string; deviceName: string }[]
   readonly revoked: string[]
-  readonly prepared: { parentProfileDir: string; runtimeDir?: string }[]
   readonly patchRequests: string[]
   readonly hostsRequests: number
   readonly workspaceRequests: string[]
@@ -131,14 +130,12 @@ export function fakeProvider(overrides: Partial<RemoteTabProvider> = {}, deviceI
   const calls: {
     identityArgs: { childHome: string; deviceName: string }[]
     revoked: string[]
-    prepared: { parentProfileDir: string; runtimeDir?: string }[]
     patchRequests: string[]
     hostsRequests: number
     workspaceRequests: string[]
   } = {
     identityArgs: [],
     revoked: [],
-    prepared: [],
     patchRequests: [],
     hostsRequests: 0,
     workspaceRequests: [],
@@ -154,9 +151,6 @@ export function fakeProvider(overrides: Partial<RemoteTabProvider> = {}, deviceI
       { source: join('dsh-pet', 'main-config.jsonc'), target: join('dsh-pet', 'main-config.jsonc') },
       { source: 'pet.json', target: 'pet.json' },
     ],
-    prepareParent(args) {
-      calls.prepared.push({ parentProfileDir: args.parentProfileDir, ...(args.runtimeDir === undefined ? {} : { runtimeDir: args.runtimeDir }) })
-    },
     renderPatch({ serverUrl }) {
       calls.patchRequests.push(serverUrl)
       return `# provider patch\n- id: ds-harness-remote\n  config:\n    enabled: true\n    serverUrl: ${JSON.stringify(serverUrl)}\n`

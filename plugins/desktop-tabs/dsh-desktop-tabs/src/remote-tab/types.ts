@@ -101,13 +101,6 @@ export interface RemoteWorkspaceDiscovery {
   readonly unavailable: readonly RemoteWorkspaceUnavailable[]
 }
 
-/** Parent-profile facts a provider may need before a child profile is written. */
-export interface RemoteTabParentPreparation {
-  readonly parentProfileDir: string
-  readonly parentDshHome: string
-  readonly runtimeDir?: string
-  readonly env?: NodeJS.ProcessEnv
-}
 
 /**
  * One remote-backend provider: everything the remote-tab feature needs that is
@@ -134,7 +127,6 @@ export interface RemoteTabProvider {
   /** Parent files copied into the child home on first creation. */
   readonly homeFiles: readonly RemoteTabHomeFile[]
   /** Set up the parent profile before the child boots (optional peer links etc.). */
-  prepareParent?(args: RemoteTabParentPreparation): void
   /** Patch layer appended after the parent profile's own patch copy. */
   renderPatch(args: { readonly serverUrl: string }): string
   /** Mint or reuse the child identity; tokens stay inside the provider. */

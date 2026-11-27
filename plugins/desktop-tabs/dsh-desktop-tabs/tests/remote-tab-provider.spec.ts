@@ -347,29 +347,6 @@ const root = mkdtempSync(join(tmpdir(), 'dsh-remote-tab-provider-'))
   await assert.rejects(() => provider.discoverWorkspaces('device-1'), new RegExp(mod.DS_HARNESS_REMOTE_UNAVAILABLE, 'u'))
 }
 
-// ---------------------------------------------------------------- optional peer
-{
-  const fixture = makeFixture()
-  const peerPath = mod.ensureRemotePluginPeer({
-    parentProfileDir: fixture.parentProfile,
-    runtimeDir: fixture.runtimeDir,
-    env: {},
-  })
-  assert.equal(peerPath, join(fixture.parentProfile, 'node_modules', '@deepseek-ai', 'dsh-client-connection'), 'the peer is linked into the parent profile')
-  assert.ok(peerPath !== undefined, 'the peer path is returned')
-  const again = mod.ensureRemotePluginPeer({ parentProfileDir: fixture.parentProfile, runtimeDir: fixture.runtimeDir, env: {} })
-  assert.equal(again, peerPath, 'a second repair reuses the existing link')
-  cleanup(fixture)
-}
-{
-  const fixture = makeFixture({ withPeer: false })
-  assert.throws(() => mod.ensureRemotePluginPeer({
-    parentProfileDir: fixture.parentProfile,
-    runtimeDir: fixture.runtimeDir,
-    env: {},
-  }), /dsh-client-connection/u, 'a runtime without the peer reports an actionable error')
-  cleanup(fixture)
-}
 
 // ---------------------------------------------------------------- storage scope
 {
