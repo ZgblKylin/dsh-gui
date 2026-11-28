@@ -114,6 +114,7 @@ export {
   clientConfigPatch,
   createDsHarnessRemoteProvider,
   ensureRemoteTabIdentity,
+  resolveChildStorageRoot,
   revokeRemoteTabIdentity,
   serverStorageDirectory,
 } from './providers/ds-harness-remote.ts'
