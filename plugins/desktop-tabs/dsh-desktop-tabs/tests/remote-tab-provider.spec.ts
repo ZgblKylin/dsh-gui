@@ -13,7 +13,7 @@
  * Usage (from the package directory): node tests/remote-tab-provider.spec.ts
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -347,6 +347,33 @@ const root = mkdtempSync(join(tmpdir(), 'dsh-remote-tab-provider-'))
   await assert.rejects(() => provider.discoverWorkspaces('device-1'), new RegExp(mod.DS_HARNESS_REMOTE_UNAVAILABLE, 'u'))
 }
 
+
+// ------------------------------------------------------- child storage root
+{
+  const emptyHome = mkdtempSync(join(tmpdir(), 'dsh-child-store-'))
+  const current = mod.resolveChildStorageRoot(emptyHome)
+  assert.equal(current, join(emptyHome, 'ds-harness-remote'), 'an empty child home gets the current storage layout')
+  assert.ok(existsSync(current), 'the current storage directory is created')
+
+  const legacyHome = mkdtempSync(join(tmpdir(), 'dsh-child-store-'))
+  mkdirSync(join(legacyHome, 'remote'), { recursive: true })
+  writeFileSync(join(legacyHome, 'remote', 'device.json'), '{}')
+  const migrated = mod.resolveChildStorageRoot(legacyHome)
+  assert.equal(migrated, join(legacyHome, 'ds-harness-remote'), 'a legacy directory is migrated in place')
+  assert.ok(existsSync(join(migrated, 'device.json')), 'the legacy contents survive the migration')
+  assert.equal(existsSync(join(legacyHome, 'remote')), false, 'the legacy name is gone so the plugin sees one directory')
+
+  const bothHome = mkdtempSync(join(tmpdir(), 'dsh-child-store-'))
+  mkdirSync(join(bothHome, 'remote'), { recursive: true })
+  mkdirSync(join(bothHome, 'ds-harness-remote'), { recursive: true })
+  writeFileSync(join(bothHome, 'remote', 'stale.json'), '{}')
+  const conflictFree = mod.resolveChildStorageRoot(bothHome)
+  assert.equal(conflictFree, join(bothHome, 'ds-harness-remote'), 'the current directory wins a conflict')
+  assert.equal(existsSync(join(bothHome, 'remote')), false, 'the stale legacy directory no longer triggers STORAGE_CONFLICT')
+  assert.ok(readdirSync(bothHome).some(name => name.startsWith('remote.previous-')), 'the stale directory is kept aside for inspection')
+
+  for (const dir of [emptyHome, legacyHome, bothHome]) rmSync(dir, { recursive: true, force: true })
+}
 
 // ---------------------------------------------------------------- storage scope
 {

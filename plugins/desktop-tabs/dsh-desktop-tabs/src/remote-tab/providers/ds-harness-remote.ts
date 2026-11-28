@@ -29,7 +29,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { RemoteLogger } from '../../remote/types.ts'
@@ -170,6 +170,54 @@ export function serverStorageDirectory(root: string, serverUrl: string, role: 'h
   return join(root, 'servers', scope, role)
 }
 
+/**
+ * The storage root `ds-harness-remote` reads inside one child home.
+ *
+ * The plugin renamed `<home>/remote` to `<home>/ds-harness-remote` and refuses
+ * to boot when both exist (`STORAGE_CONFLICT`). Provisioning therefore has to
+ * land in the name the plugin currently reads, and a legacy directory left by an
+ * earlier revision has to move out of the way first: a migrated legacy directory
+ * is the older copy, while the current one already holds the live identity.
+ * @param childHome - the child Harness home.
+ * @returns the storage root the child plugin reads.
+ */
+export function resolveChildStorageRoot(childHome: string): string {
+  const current = join(childHome, 'ds-harness-remote')
+  const legacy = join(childHome, 'remote')
+  if (existsSync(current)) {
+    if (existsSync(legacy)) moveLegacyStorageAside(childHome, legacy)
+    return current
+  }
+  if (existsSync(legacy)) {
+    try {
+      renameSync(legacy, current)
+      return current
+    } catch (error) {
+      // The plugin migrates it on its next start.
+      console.warn(`远程标签：无法迁移旧的 Remote 存储目录 ${legacy}：${error instanceof Error ? error.message : String(error)}`)
+      return legacy
+    }
+  }
+  mkdirSync(current, { recursive: true })
+  return current
+}
+
+/**
+ * Move a stale legacy storage directory aside, keeping its files for inspection.
+ * @param childHome - the child Harness home.
+ * @param legacy - the legacy `<childHome>/remote` directory.
+ */
+function moveLegacyStorageAside(childHome: string, legacy: string): void {
+  const aside = join(childHome, `remote.previous-${Date.now()}`)
+  try {
+    renameSync(legacy, aside)
+    console.warn(`远程标签：旧的 Remote 存储目录已移到 ${aside}；子后端改用 ds-harness-remote`)
+  } catch (error) {
+    // Both directories stay visible to the operator; the child then reports the
+    // conflict instead of silently picking one.
+    console.warn(`远程标签：无法移开旧的 Remote 存储目录 ${legacy}：${error instanceof Error ? error.message : String(error)}`)
+  }
+}
 /** Services this module reflects; either may be absent when the plugin is off. */
 export interface RemoteTabIdentityServices {
   readonly client?: unknown
@@ -256,7 +304,7 @@ type Constructor = new (...args: unknown[]) => unknown
 export async function ensureRemoteTabIdentity(options: EnsureRemoteTabIdentityOptions): Promise<RemoteTabIdentity> {
   const host = reflectHost(options.host)
   const reflection = reflectClient(options.client, host.hostApi.baseUrl)
-  const childDir = serverStorageDirectory(join(options.childHome, 'remote'), reflection.serverUrl, 'client')
+  const childDir = serverStorageDirectory(resolveChildStorageRoot(options.childHome), reflection.serverUrl, 'client')
   const identityStore = new reflection.IdentityStore({ directory: childDir }) as unknown as IdentityStoreLike
   let childIdentity = await identityStore.loadOrCreate(options.deviceName)
   const childApi = new reflection.ClientServerApi(
@@ -307,7 +355,7 @@ export async function ensureRemoteTabIdentity(options: EnsureRemoteTabIdentityOp
  */
 export async function revokeRemoteTabIdentity(options: RevokeRemoteTabIdentityOptions): Promise<void> {
   const reflection = reflectClient(options.client, undefined)
-  const childDir = serverStorageDirectory(join(options.childHome, 'remote'), reflection.serverUrl, 'client')
+  const childDir = serverStorageDirectory(resolveChildStorageRoot(options.childHome), reflection.serverUrl, 'client')
   if (!existsSync(join(childDir, 'device.json'))) return
   const identityStore = new reflection.IdentityStore({ directory: childDir }) as unknown as IdentityStoreLike
   const identity = await identityStore.loadOrCreate('远程标签')
