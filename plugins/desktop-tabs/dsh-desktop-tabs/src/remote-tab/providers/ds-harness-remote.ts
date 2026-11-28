@@ -10,7 +10,6 @@
  * - the child home files the plugin's UI expects (pet config/state);
  * - the owned child Client device: mint/reuse/revoke;
  * - host and workspace discovery for the connection panel;
- * - the optional-peer repair that lets the child import the plugin at all.
  *
  * The plugin package itself is never imported. Its classes are reflected off
  * the already-loaded Cordis services, because `ds-harness-remote`'s `dist`
@@ -30,15 +29,14 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, symlinkSync, unlinkSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 
 import type { RemoteLogger } from '../../remote/types.ts'
 import type {
   RemoteHost,
   RemoteTabHomeFile,
   RemoteTabIdentity,
-  RemoteTabParentPreparation,
   RemoteTabProvider,
   RemoteWorkspace,
   RemoteWorkspaceDiscovery,
@@ -74,10 +72,6 @@ export interface DsHarnessRemoteProviderOptions {
   /** `ctx.get('dshRemote', false)`, read at call time. */
   readonly getHost: () => unknown
   readonly logger?: RemoteLogger
-  /** Environment used for optional-peer repair; defaults to `process.env`. */
-  readonly env?: NodeJS.ProcessEnv
-  /** Explicit `@deepseek-ai/dsh-client-connection` source, for tests. */
-  readonly peerSourceDir?: string
 }
 
 /**
@@ -93,14 +87,6 @@ export function createDsHarnessRemoteProvider(options: DsHarnessRemoteProviderOp
     requiredBundles: [DS_HARNESS_REMOTE_ID],
     readyBundle: DS_HARNESS_REMOTE_BOOT_BUNDLE,
     homeFiles: PARENT_HOME_FILES,
-    prepareParent: (args: RemoteTabParentPreparation) => {
-      ensureRemotePluginPeer({
-        parentProfileDir: args.parentProfileDir,
-        ...(args.runtimeDir === undefined ? {} : { runtimeDir: args.runtimeDir }),
-        ...(options.peerSourceDir === undefined ? {} : { peerSourceDir: options.peerSourceDir }),
-        ...(args.env === undefined ? {} : { env: args.env }),
-      })
-    },
     renderPatch: ({ serverUrl }: { readonly serverUrl: string }) => clientConfigPatch(serverUrl),
     ensureIdentity: async (args: { readonly childHome: string; readonly deviceName: string }) => {
       const identity = await ensureRemoteTabIdentity({
@@ -137,49 +123,6 @@ export function createDsHarnessRemoteProvider(options: DsHarnessRemoteProviderOp
   }
 }
 
-/**
- * Ensure the parent profile can resolve the optional peer of the backend plugin.
- *
- * The packaged plugin imports `@deepseek-ai/dsh-client-connection` at module
- * load, but a profile `pnpm install` does not hoist that optional peer. The
- * immutable runtime carries the package, so linking it into the parent profile
- * makes the child's import deterministic. The child's ESM loader also resolves
- * that scope from the runtime first; the link is the fallback for a runtime
- * layout that ships the package under a different location.
- * @param options - parent profile and runtime locations.
- * @returns the peer path when it exists (created or already present), or undefined.
- * @throws Error when no runtime copy of the peer package can be found.
- */
-export function ensureRemotePluginPeer(options: {
-  readonly parentProfileDir: string
-  readonly runtimeDir?: string
-  readonly peerSourceDir?: string
-  readonly env?: NodeJS.ProcessEnv
-}): string | undefined {
-  const env = options.env ?? process.env
-  const peerPath = join(options.parentProfileDir, 'node_modules', '@deepseek-ai', 'dsh-client-connection')
-  if (isDirectory(peerPath)) return peerPath
-  const repoRoot = env.DSH_GUI_ROOT?.trim()
-  const candidates: Array<string | undefined> = [
-    options.peerSourceDir,
-    ...(options.runtimeDir === undefined
-      ? []
-      : [join(options.runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-client-connection')]),
-    ...(repoRoot === undefined
-      ? []
-      : [join(repoRoot, 'deepseek-harness', 'node_modules', '@deepseek-ai', 'dsh-client-connection')]),
-  ]
-  const source = candidates.find((candidate): candidate is string => candidate !== undefined && isDirectory(candidate))
-  if (source === undefined) {
-    throw new Error(
-      '缺少 @deepseek-ai/dsh-client-connection（ds-harness-remote 的 peer）：运行时与源码树中都没有找到，'
-      + `无法让子后端加载远程插件；请检查 dsh 运行时安装完整，或手动把它链接到 ${peerPath}`,
-    )
-  }
-  mkdirSync(dirname(peerPath), { recursive: true })
-  linkDirectory(source, peerPath)
-  return peerPath
-}
 
 /**
  * The child profile's `ds-harness-remote` patch layer.
@@ -523,24 +466,6 @@ function shortId(deviceId: string): string {
   return deviceId.slice(0, 8)
 }
 
-/** Create a directory link (a junction on Windows) to one package directory. */
-function linkDirectory(target: string, link: string): void {
-  let existing: ReturnType<typeof lstatSync> | undefined
-  try {
-    existing = lstatSync(link)
-  } catch {
-    existing = undefined
-  }
-  if (existing !== undefined) {
-    if (existing.isSymbolicLink() || existing.isDirectory()) return
-    // A file where the link belongs is not reusable; unlink it so the junction
-    // can be created. A recursive delete is avoided because a link at this path
-    // would make it delete the target instead.
-    unlinkSync(link)
-  }
-  symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir')
-}
-
 /** Narrow an unknown value to a record. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -558,11 +483,3 @@ function nonEmptyString(value: unknown): string | undefined {
   return text === '' ? undefined : text
 }
 
-/** Whether the path names an existing directory. */
-function isDirectory(path: string): boolean {
-  try {
-    return lstatSync(path).isDirectory()
-  } catch {
-    return false
-  }
-}

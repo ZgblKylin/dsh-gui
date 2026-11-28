@@ -35,12 +35,13 @@
  */
 
 import { createHash } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { writeRemoteTabLoader } from './loader.ts'
+import { removeTree } from './remove-tree.ts'
 import type { RemoteTabHomeFile, RemoteTabProvider } from './types.ts'
 import { resolveDshHome } from '../targets.ts'
 
@@ -275,14 +276,7 @@ export function writeRemoteTabProfile(options: WriteRemoteTabProfileOptions): Re
   if (!isDirectory(parentNodeModules)) {
     throw new Error(`父 profile 的 node_modules 不存在：${parentNodeModules}；请先在宿主应用中完成依赖安装`)
   }
-  // The provider may need to repair parent-profile resolution before the child
-  // boots; it owns everything that is specific to its backend plugin.
-  options.provider.prepareParent?.({
-    parentProfileDir: options.parentProfileDir,
-    parentDshHome: options.parentDshHome,
-    ...(options.runtimeDir === undefined ? {} : { runtimeDir: options.runtimeDir }),
-    ...(options.env === undefined ? {} : { env: options.env }),
-  })
+  absolutizeLinkDependencies(options.parentProfileDir)
   linkNodeModules(parentNodeModules, join(profileDir, 'node_modules'))
 
   const runtimeAnchor = resolveRuntimeAnchor(options)
@@ -457,6 +451,51 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+/**
+ * Point the parent profile's `link:` dependencies at absolute targets.
+ *
+ * pnpm records a `link:` dependency as a relative symlink. The child profile
+ * reaches that entry through its `node_modules` junction, and Windows resolves a
+ * relative link against the path used to reach it, so the package disappears for
+ * the child: every `link:` bundle is then skipped, including the readiness
+ * bundle the tab waits for. The dependency spec in `package.json` is already
+ * absolute, so rewriting the entry to that absolute target changes nothing for
+ * the parent. A missing entry is left to the profile install.
+ * @param parentProfileDir - profile whose `link:` entries are normalized.
+ */
+function absolutizeLinkDependencies(parentProfileDir: string): void {
+  const manifest = readJsonRecord(join(parentProfileDir, 'package.json'), '父 profile 的 package.json')
+  const dependencies = readDependencies(manifest)
+  for (const [name, spec] of Object.entries(dependencies)) {
+    if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
+    const entry = join(parentProfileDir, 'node_modules', ...name.split('/'))
+    const stats = lstatSync(entry, { throwIfNoEntry: false })
+    if (stats === undefined || !stats.isSymbolicLink()) continue
+    const desired = resolve(spec.slice('link:'.length))
+    let raw: string
+    try {
+      raw = readlinkSync(entry)
+    } catch {
+      continue
+    }
+    const target = normalizeLinkTarget(raw)
+    if (isAbsolute(target) && target.toLowerCase() === desired.toLowerCase()) continue
+    try {
+      removeTree(entry)
+      symlinkSync(desired, entry, process.platform === 'win32' ? 'junction' : 'dir')
+    } catch (error) {
+      // Keep the original entry: the child then reports the bundle it cannot
+      // resolve instead of failing the whole tab.
+      console.warn(`远程标签：无法把 ${name} 的链接改为绝对路径：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
+/** Strip the extended-length prefix Windows returns for junction targets. */
+function normalizeLinkTarget(target: string): string {
+  return target.startsWith('\\\\?\\') ? target.slice(4) : target
 }
 
 /** Create the child `node_modules` junction to the parent tree, when absent. */
