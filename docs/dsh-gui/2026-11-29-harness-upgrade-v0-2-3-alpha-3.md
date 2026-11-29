@@ -35,7 +35,7 @@ alpha.2..alpha.3 共 1150 个提交、6033 个文件、约 24.9 万行新增与 
 | `plugins/harness/auto-review-model/package.json`、`plugins/quick-assistant/dsh-quick-assistant/package.json` | devDeps `react ^19.3.1`、`@types/react ~19.3`（对齐 React 19 客户端运行时）；两者与 `plugins/remote/dsh-remote/package.json` 的 `pnpm-lock.yaml` 随之重建 |
 | `plugins/remote/dsh-remote/package.json` | `@types/react` 抬到 `~19.3`（该包无 react devDep） |
 | `plugins/README.md`、`plugins/harness/README.md`、各 npm wrapper 的 `install.mjs` 与 `README.md`、`docs/dsh-gui/{ssh-remote-workspace,ssh-provider-vs-dsh-remote,dsh-pet-troubleshooting}.md` | 当前 pinned 运行时与官方 provider 精确版本的版本串由 `0.2.3-alpha.2` 同步到 `0.2.3-alpha.3`（20 文件、81 处）；「自 dsh-v0.2.3-alpha.2 起」这类版本门控语句与带日期的记录文档保持原样 |
-| `scripts/desktop.mjs` | 三处构建链修复：① `syncSource` 的补丁残留例外改用第 2 列取路径（`gitOrThrow` 会 `trim` 掉首行前导空格，第 3 列取法恒不命中，上一次中断后重跑必被当成外来改动拒绝）；② `SOURCE_PATCHES` 新增 `apps/desktop/scripts/package-target.ts` 的受控跳过（`DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1`）；③ 补丁说明同步 |
+| `scripts/desktop.mjs` | 三处构建链修复：① `syncSource` 的补丁残留例外改用第 2 列取路径（`gitOrThrow` 会 `trim` 掉首行前导空格，第 3 列取法恒不命中，上一次中断后重跑必被当成外来改动拒绝）；② `SOURCE_PATCHES` 新增 `apps/desktop/scripts/package-target.ts` 的受控跳过，且 `build-desktop` 把两处 smoke 的跳过变量默认设为 `1`（设成空字符串即恢复运行）；③ 补丁说明同步 |
 
 `docs/official` 的 19 条链接在新修订下全部可穿透（10 条目录链接能列出子项、9 条文件链接能读到内容），无需改指或删除。
 
@@ -52,7 +52,7 @@ alpha.2..alpha.3 共 1150 个提交、6033 个文件、约 24.9 万行新增与 
 
 | 项目 | 命令 / 手段 | 结果 |
 | --- | --- | --- |
-| desktop 构建（应用本体） | `npm run build:desktop`（`DSH_HOME=.staging/.dsh`、`DSH_SKIP_DESKTOP_RUNTIME_SMOKE=1`、`DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1`） | `build:official` 10/10 gate 通过（两遍：official 与 local）；打包链完成（electron-builder 26.17.0）；落位 `7957 files / 1.07 GB`；`DeepSeek Harness.exe` 246,523,904 字节 |
+| desktop 构建（应用本体） | `npm run build:desktop`（`DSH_HOME=.staging/.dsh`；两处 smoke 由构建脚本默认跳过） | `build:official` 10/10 gate 通过（两遍：official 与 local）；打包链完成（electron-builder 26.17.0）；落位 `7957 files / 1.07 GB`；`DeepSeek Harness.exe` 246,523,904 字节 |
 | 快捷方式 shim | 同上第 8 步 | `.staging/dsh-gui-desktop.exe` 234,496 字节 |
 | 快捷助手原生宿主 | 同上第 8 步 | 未产出（`cargo not found`，见环境偏差）；插件按设计降级并在 `<DSH_HOME>/gui/quick-assistant.log` 记录缺失 |
 | desktop profile 插件安装 | `npm run build:desktop -- --plugins-only` | 21 个安装脚本、28 个 profile 依赖、26 个 bundle 层，`bundles reconciled: 1`；`dsh-cua-bundle` 已启用（Computer Use 开关就绪） |
@@ -68,7 +68,7 @@ alpha.2..alpha.3 共 1150 个提交、6033 个文件、约 24.9 万行新增与 
 - **Electron / electron-builder 与 primary-runtime 资产**：从主工程运行时根的同名缓存预置到 `.staging/.cache/`，避免重复下载二进制；primary-runtime 的 91 MB 锁定资产仍由镜像重新拉取（打包链的 `pnpm run clean` 会整体删除 `.desktop-build`，预置无效）。
 - **运行时 pnpm store 的悬空 junction**：中断的打包链会在 `.desktop-build/pnpm-store/v11/projects` 留下指向已删临时目录的 junction，`pnpm run clean` 随后报 `ENOTEMPTY`；用 `cmd /c rmdir <junction>` 逐个解除后再删 `.desktop-build` 即可。预置 store 时必须排除 `v11/projects`。
 - **electron-builder 的缓存被当成 ESM**：缓存位于 `.staging/` 内（嵌套布局把运行时根放在仓库里），Node 向上找到仓库 `package.json` 的 `"type": "module"`，把 `icons@1.2.3/icons-bundle-*/icon-tool.js` 按 ESM 解析并报 `require is not defined`。在 `.staging/.cache/electron-builder/package.json` 写 `{"type":"commonjs"}` 修复；主工程布局（运行时根在仓库外）不需要该标记。
-- **打包链两个 smoke 在断言通过后不退出**：`prepare:dsh` 的 runtime smoke 与 `package-target.ts` 末尾的 packaged-runtime smoke 都会在断言全部通过后静默挂起（同一 `host.stop()` 不返回的上游缺陷）。两者分别由 `DSH_SKIP_DESKTOP_RUNTIME_SMOKE=1` 与本次新增的 `DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1` 跳过；跳过前日志已显示 CLI 离线安装/移除、Office 技能与 DOCX/XLSX/PPTX→PDF 断言全部通过。
+- **打包链两个 smoke 在断言通过后不退出**：`prepare:dsh` 的 runtime smoke 与 `package-target.ts` 末尾的 packaged-runtime smoke 都会在断言全部通过后静默挂起（同一 `host.stop()` 不返回的上游缺陷）。验证时分别以 `DSH_SKIP_DESKTOP_RUNTIME_SMOKE=1` 与 `DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1` 跳过；跳过前日志已显示 CLI 离线安装/移除、Office 技能与 DOCX/XLSX/PPTX→PDF 断言全部通过。`build-desktop` 现在把这两个变量默认设为 `1`（把变量设为空字符串可恢复运行该 smoke），因此重建不再需要手动导出。
 - **Desktop 实例占用进程名**：`build:desktop` 的插件步骤在任何 `DeepSeek Harness.exe` 运行时拒绝执行。本次在桌面应用实例关闭后（切到 Tauri 外壳的会话）执行，第 9 步走官方链路；先前尝试以 `--skip-plugins` 构建应用本体、再以 `--plugins-only` 补插件步骤。
 - **低完整性标签**：`.staging/` 位于工作区内，构建出的 exe 带 Low 标签，应用启动即崩溃（`Desktop renderer exited: crashed`）。按 `windows-acl-low-integrity-label.md` 把启动链上 5 个 exe `icacls /setintegritylevel Medium` 后正常。
 - **渲染进程需要 `--disable-gpu`**：不带该开关时渲染进程在启动阶段崩溃（`crash-*-renderer.log` 无 console 输出）；带 `--no-sandbox --disable-gpu` 后正常加载，与上次升级一致。
@@ -78,7 +78,7 @@ alpha.2..alpha.3 共 1150 个提交、6033 个文件、约 24.9 万行新增与 
 ## 已知回归与未决风险
 
 - **`dsh-sidebar-qa` 的右侧栏降级**：该插件在 alpha.3 上报告「no right sidebar」，选择浮层与「添加到对话」可用、侧栏 tab 不可用；与本次升级同时观察到的唯一 surface 变化，未在本版本内部修复（属上游插件对 `dsh-client-ui-sidebar-right` 的探测）。
-- **两个 smoke 被跳过**：打包链的两处端到端 smoke 在断言通过后不退出，验收以「应用真实启动 + 交互」替代；上游修复后应删除这两个 `env` 跳过项。
+- **两个 smoke 默认被跳过**：打包链的两处端到端 smoke 在断言通过后不退出，`build-desktop` 因此默认跳过它们，验收以「应用真实启动 + 交互」替代；上游修复后应删除这两条默认设置与对应的补丁项。
 - **`cargo` 与 quick-assistant**：当前环境未产出 `dsh-quick-assistant.exe`，主工程重建时会补齐；若主工程同样缺 cargo，插件按设计在设置页提示缺失。
 - **两类精确版本例外**：`commandcode-provider` 与两个 deep-whale 皮肤按精确版本接受风险，例外与运行时版本绑定，下一次 harness 升级会自动失效。
 - 阶段二尚未执行：工作分支合并回主分支需用户审批；合并后由用户重新构建 desktop 应用。

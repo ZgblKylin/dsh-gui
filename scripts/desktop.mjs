@@ -1143,6 +1143,13 @@ export function buildDesktop(options = {}) {
     return pluginsOnly
   }
   console.log('desktop build: the pinned harness checkout is compiled under the runtime root; "npm run build" never runs this chain.')
+  // Two packaging-chain smokes assert their way to the end and then never
+  // return on this host (the runtime host they start does not settle), so the
+  // build skips them by default and the launched app is the end-to-end check.
+  // Setting either variable to an empty string runs that smoke again: the
+  // guards in SOURCE_PATCHES only exist when the variable is non-empty.
+  process.env.DSH_SKIP_DESKTOP_RUNTIME_SMOKE ??= '1'
+  process.env.DSH_SKIP_DESKTOP_PACKAGE_SMOKE ??= '1'
   bootstrapPnpm()
   const revision = syncSource(options)
   installSourceDependencies(options, revision)
