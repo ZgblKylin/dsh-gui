@@ -70,14 +70,22 @@ logged with the rejected requirement; a package no wrapper installs stays remove
 
 npm wrappers (the external plugins in the 安装方式 section below) skip the
 local build/link pipeline and call the shared `installNpmPlugin` instead, which
-resolves the wrapper's `<package>@latest` spec to the registry's current
-version, runs `dsh plugin --profile web add <package>@<version>` (npm registry)
+resolves the wrapper's `<package>@latest` spec to the newest registry release
+the release-age window allows (24 hours; `DSH_PLUGIN_MIN_AGE_HOURS` overrides
+it), runs `dsh plugin --profile web add <package>@<version>` (npm registry)
 and lets the package's own `dsh.bundle.patch` reconcile it into
 `dsh.profile.bundles` — no manual cordis insert. Such a wrapper keeps no
 package checkout in this repository and carries no version number: its script
 is the authoritative install target for the current profile and for a fresh
 deployment, so re-running it (`node plugins/<id>/install.mjs`) or the next
 build installs whatever the registry publishes as latest.
+
+The release-age window applies to every `<package>@latest` wrapper, including
+one that carries a version exemption, and to a version already installed: a
+release published inside the window is replaced by the newest release the window
+allows. A profile lockfile that already holds such a release is rejected by the
+next window-checked `dsh plugin` command, so the pipeline rewrites it with the
+gate off once instead of failing on every later run.
 
 The app-boot admission gate reads a package's declared dsh requirements against
 the running version — its `engines.dsh` range when present, else its
@@ -90,16 +98,16 @@ with `dsh plugin allow-version <spec> --dsh-version <runtime> --accept-risk`,
 which writes the accepted risk into the profile's `compatibility.json`. The
 exemption is keyed by exact package version and exact runtime version, so the
 next harness change invalidates it instead of carrying the accepted risk
-forward. On the pinned `dsh-v0.2.3-alpha.3` runtime, `commandcode-provider`
-(`engines.dsh` upper bound `<0.2.3-0`) and the two `deep-whale` skins (peer
-upper bound `<0.2.3-0`) pass `exempt`: upstream has published no release
-covering the 0.2.3 line yet, so their exact latest versions are accepted until
-upstream widens the ranges, while `deep-whale`'s manager is admitted by its
-unbounded `>=0.1.7-rc.1` peer and gets none. No other wrapper passes `exempt`:
-the remaining wrappers' current `latest` packages are admitted by their own
-declared ranges. A plugin whose newest release drops that admission fails the
-build with its package name — mask it with `DSH_PLUGIN_SKIP` or pass `exempt`
-for that exact version until upstream widens the range.
+forward. On the pinned `dsh-v0.2.3-alpha.3` runtime only the two `deep-whale`
+skins pass `exempt` (peer upper bound `<0.2.3-0`): upstream has published no
+release covering the 0.2.3 line yet, so their exact versions are accepted until
+upstream widens the range. `commandcode-provider` no longer needs one — since
+`0.19.0` its `engines.dsh` second range reaches `<0.2.4-0` — and `deep-whale`'s
+manager is admitted by its unbounded `>=0.1.7-rc.1` peer. No other wrapper
+passes `exempt`: the remaining wrappers' current `latest` packages are admitted
+by their own declared ranges. A plugin whose newest release drops that admission
+fails the build with its package name — mask it with `DSH_PLUGIN_SKIP` or pass
+`exempt` for that exact version until upstream widens the range.
 
 Both paths fast-path an already-satisfied profile. `installNpmPlugin` resolves
 the wrapper's spec to an exact version first (see 安装方式), then skips the

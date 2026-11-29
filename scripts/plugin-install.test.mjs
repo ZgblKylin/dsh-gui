@@ -394,16 +394,36 @@ test('a latest tag outside the window stays the install target', async (t) => {
   )
 })
 
-test('an installed latest tag skips the packument walk', async (t) => {
-  const registry = await startRegistry(t, {
-    'dsh-demo/latest': { body: JSON.stringify({ version: '1.4.2' }) },
-  })
+test('an installed version the window covers is kept without re-resolving', async (t) => {
+  const old = new Date(Date.now() - 30 * 24 * 3_600_000).toISOString()
+  const registry = await startRegistry(t, packumentRoutes({
+    latest: '1.4.2',
+    time: { created: old, '1.4.1': old, '1.4.2': old },
+    versions: ['1.4.1', '1.4.2'],
+  }))
 
   assert.deepEqual(
     await resolveInstallableSpec('dsh-demo', { registryBase: registry.base, installedVersion: '1.4.2' }),
     { version: '1.4.2', rawVersion: '1.4.2', deferred: false },
   )
-  assert.deepEqual(registry.requests, ['/dsh-demo/latest'])
+  assert.ok(registry.requests.includes('/dsh-demo'))
+})
+
+test('an installed version inside the window is replaced by the newest older release', async (t) => {
+  const now = Date.now()
+  const old = new Date(now - 30 * 24 * 3_600_000).toISOString()
+  const registry = await startRegistry(t, packumentRoutes({
+    latest: '1.4.2',
+    time: { created: old, '1.4.1': old, '1.4.2': new Date(now - 3_600_000).toISOString() },
+    versions: ['1.4.1', '1.4.2'],
+  }))
+
+  // The installed release is too young for pnpm's gate, so the profile lockfile
+  // would fail every later `dsh plugin` command: resolve it away instead.
+  assert.deepEqual(
+    await resolveInstallableSpec('dsh-demo', { registryBase: registry.base, installedVersion: '1.4.2' }),
+    { version: '1.4.1', rawVersion: '1.4.2', deferred: true },
+  )
 })
 
 test('a failed packument keeps the tag version instead of hiding the update', async (t) => {

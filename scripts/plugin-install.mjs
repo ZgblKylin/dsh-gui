@@ -1145,6 +1145,19 @@ async function fetchInstallableVersion(options) {
       ? Object.keys(document.versions)
       : []
     const cutoff = Date.now() - releaseAgeHours() * 3_600_000
+    const installed = typeof options.installedVersion === 'string' && options.installedVersion !== ''
+      ? options.installedVersion
+      : null
+    // Keeping the installed version is only safe when the window already covers
+    // it: a release inside the window leaves the profile lockfile unacceptable
+    // to every later `dsh plugin` command, which verifies that lockfile against
+    // pnpm's own 24-hour policy. Such a version is resolved away below.
+    if (installed !== null) {
+      const installedAt = Date.parse(time[installed] ?? '')
+      if (Number.isFinite(installedAt) && installedAt <= cutoff && compareReleaseVersions(installed, latest) >= 0) {
+        return { version: installed, rawVersion: latest, deferred: false }
+      }
+    }
     let best = null
     for (const version of versions) {
       const publishedAt = Date.parse(time[version] ?? '')
@@ -1163,8 +1176,9 @@ async function fetchInstallableVersion(options) {
  * Resolve a `<package>@latest` wrapper to both the tag's version and the
  * version an install may actually pick under the release-age window.
  *
- * An installed package already at or above the tag needs no registry walk: the
- * tag's version is returned and the caller's fast path skips the install.
+ * The packument is always read, because the answer depends on publish times: an
+ * installed version is kept only when the window already covers it, and a
+ * version inside the window is replaced by the newest release the window allows.
  * @param {string} packageName - npm package name.
  * @param {{ fetchImpl?: typeof fetch, registryBase?: string, profileDir?: string,
  *   installedVersion?: string | null }} [options] - lookup overrides and the
@@ -1176,10 +1190,6 @@ async function fetchInstallableVersion(options) {
 export async function resolveInstallableSpec(packageName, options = {}) {
   const tag = await fetchLatestVersion(packageName, options)
   if (!('version' in tag)) return { error: tag.error }
-  const installed = typeof options.installedVersion === 'string' ? options.installedVersion : null
-  if (installed !== null && installed !== '' && compareReleaseVersions(tag.version, installed) <= 0) {
-    return { version: tag.version, rawVersion: tag.version, deferred: false }
-  }
   return fetchInstallableVersion({ ...options, packageName, rawVersion: tag.version })
 }
 
@@ -1494,36 +1504,26 @@ export async function installNpmPlugin({ id, packageSpec, mount = null, skip = n
   /** Whether the install must leave pnpm's release-age gate in place. */
   let gateStaysOn = false
   if (tracksLatest) {
-    if (exempt !== null) {
-      // An exact-version exemption names one version, so the tag is resolved.
-      const resolved = await resolveLatestSpec(packageSpec, { profileDir })
-      if (resolved.error !== undefined) {
-        if (installedAnyVersion(profileDir, name, mount)) {
-          console.log(`\n==> plugin '${id}' (${name}) — latest lookup failed (${resolved.error}); keeping the installed version`)
-          return
-        }
-        console.log(`  latest lookup for ${name} failed (${resolved.error}); letting pnpm resolve ${packageSpec}`)
-      } else {
-        installSpec = resolved.spec
-        console.log(`  ${name}: the registry's latest tag is ${resolved.version}`)
+    // Every `<package>@latest` wrapper resolves the tag under the release-age
+    // window, including one that carries a version exemption: the exemption
+    // only records which exact version may run, and a release published inside
+    // the window would enter the profile lockfile, which every later
+    // `dsh plugin` command verifies against pnpm's own 24-hour policy.
+    const installed = installedPackageVersion(profileDir, name)
+    const resolved = await resolveInstallableSpec(name, { profileDir, installedVersion: installed })
+    if (resolved.error !== undefined) {
+      if (installedAnyVersion(profileDir, name, mount)) {
+        console.log(`\n==> plugin '${id}' (${name}) — latest lookup failed (${resolved.error}); keeping the installed version`)
+        return
       }
+      console.log(`  latest lookup for ${name} failed (${resolved.error}); letting pnpm resolve ${packageSpec}`)
     } else {
-      const installed = installedPackageVersion(profileDir, name)
-      const resolved = await resolveInstallableSpec(name, { profileDir, installedVersion: installed })
-      if (resolved.error !== undefined) {
-        if (installedAnyVersion(profileDir, name, mount)) {
-          console.log(`\n==> plugin '${id}' (${name}) — latest lookup failed (${resolved.error}); keeping the installed version`)
-          return
-        }
-        console.log(`  latest lookup for ${name} failed (${resolved.error}); letting pnpm resolve ${packageSpec}`)
+      installSpec = `${name}@${resolved.version}`
+      gateStaysOn = true
+      if (resolved.deferred) {
+        console.log(`  ${name}: latest is ${resolved.rawVersion}, still inside the ${releaseAgeHours()}h release-age window; installing ${resolved.version}`)
       } else {
-        installSpec = `${name}@${resolved.version}`
-        gateStaysOn = true
-        if (resolved.deferred) {
-          console.log(`  ${name}: latest is ${resolved.rawVersion}, still inside the ${releaseAgeHours()}h release-age window; installing ${resolved.version}`)
-        } else {
-          console.log(`  ${name}: the registry's latest tag is ${resolved.rawVersion}`)
-        }
+        console.log(`  ${name}: the registry's latest tag is ${resolved.rawVersion}`)
       }
     }
   }
@@ -1546,11 +1546,20 @@ export async function installNpmPlugin({ id, packageSpec, mount = null, skip = n
   // pnpm's gate, and leaving the gate on keeps the lockfile acceptable to the
   // plain `pnpm` commands run outside this pipeline (the desktop app's CLI
   // ships a pnpm whose default window is 24 hours).
-  runPluginCommand(
-    dshHome,
-    ['plugin', '--profile', profileName, 'add', installSpec],
-    gateStaysOn ? { allowYoung: false } : {},
-  )
+  const addArgs = ['plugin', '--profile', profileName, 'add', installSpec]
+  try {
+    runPluginCommand(dshHome, addArgs, gateStaysOn ? { allowYoung: false } : {})
+  } catch (error) {
+    // A profile can already hold a release pnpm's window rejects: an earlier
+    // build installed it while the gate was off, or the app's own package
+    // operation did. With the gate on, that lockfile is refused before the
+    // install rewrites it, so the command would fail on every later run.
+    // Re-running once with the gate off lets pnpm rewrite the lockfile to the
+    // window-allowed version chosen above; a genuine failure fails again.
+    if (!gateStaysOn) throw error
+    console.log('  the profile lockfile holds a release inside the release-age window — rewriting it with the gate off')
+    runPluginCommand(dshHome, addArgs, { allowYoung: true })
+  }
   removeForeignNestedNodeModules(profileDir, name)
 
   const manifestPath = join(profileDir, 'node_modules', ...name.split('/'), 'package.json')

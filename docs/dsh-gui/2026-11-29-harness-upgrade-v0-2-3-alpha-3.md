@@ -36,13 +36,15 @@ alpha.2..alpha.3 共 1150 个提交、6033 个文件、约 24.9 万行新增与 
 | `plugins/remote/dsh-remote/package.json` | `@types/react` 抬到 `~19.3`（该包无 react devDep） |
 | `plugins/README.md`、`plugins/harness/README.md`、各 npm wrapper 的 `install.mjs` 与 `README.md`、`docs/dsh-gui/{ssh-remote-workspace,ssh-provider-vs-dsh-remote,dsh-pet-troubleshooting}.md` | 当前 pinned 运行时与官方 provider 精确版本的版本串由 `0.2.3-alpha.2` 同步到 `0.2.3-alpha.3`（20 文件、81 处）；「自 dsh-v0.2.3-alpha.2 起」这类版本门控语句与带日期的记录文档保持原样 |
 | `scripts/desktop.mjs` | 三处构建链修复：① `syncSource` 的补丁残留例外改用第 2 列取路径（`gitOrThrow` 会 `trim` 掉首行前导空格，第 3 列取法恒不命中，上一次中断后重跑必被当成外来改动拒绝）；② `SOURCE_PATCHES` 新增 `apps/desktop/scripts/package-target.ts` 的受控跳过，且 `build-desktop` 把两处 smoke 的跳过变量默认设为 `1`（设成空字符串即恢复运行）；③ 补丁说明同步 |
+| `scripts/plugin-install.mjs`、`scripts/plugin-install.test.mjs` | `<package>@latest` 的解析统一走 release-age 窗口：带 `exempt` 的 wrapper 不再解析原始 tag（此前会把窗口内版本装进 profile，导致后续窗口内校验 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`），已装版本在窗口内也会被替换为窗口允许的版本；窗口内安装的命令失败时以关闭校验重跑一次，让 pnpm 重写已被污染的 profile lockfile |
+| `plugins/commandcode-provider/install.mjs`、`README.md`、`plugins/README.md` | 移除 `exempt`：上游自 `0.19.0` 起 `engines.dsh` 第二段为 `>=0.2.3-alpha.2 <0.2.4-0`，直接接纳 `0.2.3-alpha.3`；例外说明改为「上游收紧区间时再评估」。`plugins/README.md` 补述窗口对 `@latest`（含例外）与已装版本一律生效 |
 
 `docs/official` 的 19 条链接在新修订下全部可穿透（10 条目录链接能列出子项、9 条文件链接能读到内容），无需改指或删除。
 
 ## 兼容性核查
 
 - 官方 provider 家族在 registry 有 `0.2.3-alpha.3`，peer 精确指向运行时版本，准入闸门接纳；包名、mount 行 id 与 Config schema 不变。
-- 其余 npm wrapper 在 `includePrerelease` 语义下均接纳 `0.2.3-alpha.3`；`commandcode-provider` 与两个 deep-whale 皮肤仍按精确版本例外安装（上界 `<0.2.3-0` 排除整条 0.2.3 线，上游尚无覆盖该线的发布），例外按「精确包版本 + 精确运行时版本」生效，下次升级自动失效。
+- 其余 npm wrapper 在 `includePrerelease` 语义下均接纳 `0.2.3-alpha.3`；两个 deep-whale 皮肤仍按精确版本例外安装（peer 上界 `<0.2.3-0` 排除整条 0.2.3 线，上游尚无覆盖该线的发布），例外按「精确包版本 + 精确运行时版本」生效，下次升级自动失效。`commandcode-provider` 自 `0.19.0` 起自行接纳 0.2.3 线，已移除其 `exempt`。
 - `plugins/harness/auto-review-model` 依赖的三条内部约定仍成立：审查请求带 `purpose: 'auto-review'`、`llm/stream` 仍是 waterfall、provider 解析仍在其后。
 - 本仓库 6 处 `from 'react'` 的 client 代码没有使用 React 19 移除的 API（`findDOMNode` / `defaultProps` / `propTypes` / `ReactDOM.render` / `string ref` / 旧 context），React 在浏览器构建里始终 external。
 
@@ -80,7 +82,7 @@ alpha.2..alpha.3 共 1150 个提交、6033 个文件、约 24.9 万行新增与 
 - **`dsh-sidebar-qa` 的右侧栏降级**：该插件在 alpha.3 上报告「no right sidebar」，选择浮层与「添加到对话」可用、侧栏 tab 不可用；与本次升级同时观察到的唯一 surface 变化，未在本版本内部修复（属上游插件对 `dsh-client-ui-sidebar-right` 的探测）。
 - **两个 smoke 默认被跳过**：打包链的两处端到端 smoke 在断言通过后不退出，`build-desktop` 因此默认跳过它们，验收以「应用真实启动 + 交互」替代；上游修复后应删除这两条默认设置与对应的补丁项。
 - **`cargo` 与 quick-assistant**：当前环境未产出 `dsh-quick-assistant.exe`，主工程重建时会补齐；若主工程同样缺 cargo，插件按设计在设置页提示缺失。
-- **两类精确版本例外**：`commandcode-provider` 与两个 deep-whale 皮肤按精确版本接受风险，例外与运行时版本绑定，下一次 harness 升级会自动失效。
+- **精确版本例外只剩两个皮肤**：`deep-whale` 的 maid-atelier 与 orca-link 按精确版本接受风险，例外与运行时版本绑定，下一次 harness 升级会自动失效。
 - 阶段二尚未执行：工作分支合并回主分支需用户审批；合并后由用户重新构建 desktop 应用。
 
 ## 提交
