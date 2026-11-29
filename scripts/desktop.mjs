@@ -125,6 +125,12 @@ const PROFILE_INIT_TIMEOUT_MS = 120_000
  * shut down, the assertions all pass and then the stage never returns; setting
  * the patch's `env` variable skips that stage so the packaging chain can
  * finish, and the launched app is the end-to-end check instead.
+ *
+ * `package-target.ts` runs the same kind of smoke after electron-builder
+ * (`smoke-packaged-runtime.ts`, the final packaging stage on Windows and
+ * Linux), and it stops returning the same way once its own assertions pass.
+ * Its `env` variable skips that one invocation; the two macOS call sites keep
+ * their smoke, because the anchor they share is not unique.
  */
 const SOURCE_PATCHES = [
   {
@@ -177,6 +183,24 @@ const SOURCE_PATCHES = [
       {
         before: "    if (!process.argv.includes('--defer-runtime-smoke')) {",
         after: "    if (!process.argv.includes('--defer-runtime-smoke') && process.env.DSH_SKIP_DESKTOP_RUNTIME_SMOKE !== '1') {",
+      },
+    ],
+  },
+  {
+    file: 'apps/desktop/scripts/package-target.ts',
+    env: 'DSH_SKIP_DESKTOP_PACKAGE_SMOKE',
+    replacements: [
+      {
+        before: [
+          "    await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',",
+          "      ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)",
+        ].join('\n'),
+        after: [
+          "    if (process.env.DSH_SKIP_DESKTOP_PACKAGE_SMOKE !== '1') {",
+          "      await execute(['exec', 'tsx', 'scripts/smoke-packaged-runtime.ts',",
+          "        ...(invocation.unsigned ? ['--unsigned'] : []), ...(invocation.skipNotarization ? ['--skip-notarization'] : [])], targetEnv)",
+          '    }',
+        ].join('\n'),
       },
     ],
   },
@@ -362,7 +386,11 @@ function syncSource(options) {
         // other change is the caller's and still aborts.
         const lines = dirty.split('\n').filter((line) => line !== '')
         const patched = new Set(SOURCE_PATCHES.map((patch) => patch.file))
-        if (!lines.every((line) => patched.has(line.slice(3).trim()))) {
+        // `gitOrThrow` trims the captured output, which also drops the leading
+        // space of the first porcelain line (` M path` -> `M path`). Reading the
+        // path from column 2 covers both spellings; column 3 misses the first
+        // line, so an interrupted build looked like a foreign edit.
+        if (!lines.every((line) => patched.has(line.slice(2).trim()))) {
           throw new Error(
             `${SOURCE} has uncommitted changes; commit or discard them, or re-run with --force-source:\n${dirty}`,
           )

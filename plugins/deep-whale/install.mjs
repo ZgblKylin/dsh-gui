@@ -22,12 +22,12 @@
  * install time. A shared version constant would point some package at a version
  * that does not exist.
  *
- * The harness dsh-v0.2.3-alpha.2 admission gate reads a package's `engines.dsh`
+ * The harness dsh-v0.2.3-alpha.3 admission gate reads a package's `engines.dsh`
  * first and only falls back to its dsh peer ranges when that field is absent.
  * The three packages declare no `engines.dsh`; their dsh peers are
  * `>=0.1.7-rc.1` for the manager and `>=0.2.2-rc.3 <0.2.3-0` for both skins.
  * The manager's range has no upper bound and admits the pinned runtime. The
- * skins' `<0.2.3-0` upper bound excludes `0.2.3-alpha.2` and upstream has
+ * skins' `<0.2.3-0` upper bound excludes `0.2.3-alpha.3` and upstream has
  * published no release covering the 0.2.3 line, so the two skin installs pass
  * `exempt` (see SKIN_EXEMPT_REASON) and accept their exact versions' risk until
  * upstream widens the range; the exemption is keyed by exact package and
@@ -65,7 +65,7 @@ const ID = 'deep-whale'
  * Reason both skin installs accept their exact version although its declared
  * dsh peer excludes the pinned runtime.
  */
-const SKIN_EXEMPT_REASON = 'The current skins declare the peer @deepseek-ai/dsh >=0.2.2-rc.3 <0.2.3-0, whose <0.2.3-0 upper bound excludes the pinned dsh-v0.2.3-alpha.2, and upstream has published no release covering the 0.2.3 line; the exact version is accepted as risked until upstream widens the range. The exemption is keyed by exact package version and exact runtime version, so the next harness upgrade invalidates it.'
+const SKIN_EXEMPT_REASON = 'The current skins declare the peer @deepseek-ai/dsh >=0.2.2-rc.3 <0.2.3-0, whose <0.2.3-0 upper bound excludes the pinned dsh-v0.2.3-alpha.3, and upstream has published no release covering the 0.2.3 line; the exact version is accepted as risked until upstream widens the range. The exemption is keyed by exact package version and exact runtime version, so the next harness upgrade invalidates it.'
 
 /**
  * The three packages in upstream install order (manager first, then the two

@@ -105,6 +105,16 @@ $env:DSH_HOME = 'E:\Git\dsh-gui-home\dsh-gui\.staging\.dsh'
 & 'E:\Git\dsh-gui-home\dsh-gui\.staging\desktop\DeepSeek Harness.exe' --user-data-dir="$env:LOCALAPPDATA\dsh-staging-probe"
 ```
 
+## desktop 构建在验证 worktree 中的差异
+
+`npm run build:desktop` 在 worktree 里可用，但嵌套布局让它的运行时根位于仓库内部，以下三处与主工程不同：
+
+- **electron-builder 的缓存被当成 ESM**：`.staging/.cache/electron-builder/icons@*/` 下的 `icon-tool.js` 是 CommonJS，而 Node 向上找到仓库 `package.json` 的 `"type": "module"`，按 ESM 加载后报 `require is not defined`。在 `.staging/.cache/electron-builder/package.json` 写 `{"type":"commonjs"}` 即可；主工程布局的运行时根在仓库外，无需该文件。
+- **中断构建留下 store 悬空 junction**：被打断的打包链在 `.desktop-build/pnpm-store/v11/projects` 留下指向已删临时目录的 junction，下一次 `pnpm run clean` 报 `ENOTEMPTY`。用 `cmd /c rmdir <junction 路径>` 逐个解除（junction 安全删除不会进入目标目录），或直接删掉整个 `.desktop-build`。
+- **Desktop 实例占用进程名时插件步骤被拒**：`build:desktop` 检测到任何 `DeepSeek Harness.exe` 就拒绝写 desktop profile。主工程实例正在运行时，先以 `npm run build:desktop -- --skip-plugins` 构建应用本体，再在实例关闭后以 `npm run build:desktop -- --plugins-only` 补插件步骤；两者是同一条链的同一段，不改变产物。
+
+打包链末尾的两处 smoke 在断言通过后不退出（上游缺陷），验证时以 `DSH_SKIP_DESKTOP_RUNTIME_SMOKE=1` 与 `DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1` 跳过，见 [desktop-app.md](desktop-app.md#已知上游缺陷与规避)。
+
 ## 阶段一验收：WebUI 与 GUI
 
 [冒烟检查](#冒烟检查)只是前置条件：阶段一的通过基准是 worktree 真的能跑起来。

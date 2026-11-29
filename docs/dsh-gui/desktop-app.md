@@ -17,7 +17,7 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 3. 在 `.desktop\source\apps\desktop\.env.windows` 缺失时生成免签名构建所需的最小包环境配置。
 4. 在 `.desktop\source\apps\desktop\node_modules\electron` 内执行 `node install.js`，安装 Electron 二进制。
 5. 在 `.desktop\source` 内执行 `pnpm run clean`，随后应用构建期源码补丁并执行 `pnpm run build:official`。
-6. 执行 `pnpm run package:desktop:win:x64:unsigned -- --dir`；该打包链会再执行一次 `pnpm run build:official`，随后还原构建期源码补丁。
+6. 执行 `pnpm run package:desktop:win:x64:unsigned -- --dir`；该打包链会再执行一次 `pnpm run build:official` 与 `pnpm run build:native`（shared texture 与 frame forwarding 的原生模块，需要 MSVC 工具链：`vswhere` 能定位带 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 的 Visual Studio），随后还原构建期源码补丁。
 7. 把 `unsigned-artifacts\win-unpacked` 的内容落位到 `<runtime-root>\desktop`。
 8. 编译 shim，产出 `<runtime-root>\dsh-gui-desktop.exe`；随后编译并落位快捷助手原生助手 `<runtime-root>\dsh-quick-assistant.exe`（`src-tauri` crate 的第二个 bin），`plugins/quick-assistant` 的 host 半用它提供全局快捷键与浮层窗口。
 9. 先用该 CLI 与本次构建出的兼容性判定清理 desktop profile 中当前 dsh 版本拒绝的直接依赖（各 wrapper 随后会重新安装自己的固定版本），再把 `plugins/<id>/install.mjs` 逐个安装到 desktop profile，目标目录是 `<runtime-root>\.dsh\profiles\desktop`；其中 `plugins/auto-update/install.mjs` 是 desktop-only 插件，非 desktop profile 只打印 skip 并退出 0（见下节）。
@@ -115,6 +115,8 @@ Electron 与 electron-builder 的下载镜像不硬编码，而是从 npm regist
 | 打包在 `prepare:packages` 阶段失败，报 `tar (child): Cannot connect to D: resolve failed` | 上游把带盘符的绝对路径交给 `tar`，PATH 上的 Git GNU tar 按 POSIX 把盘符解析为远端主机 | 打包步骤把 `%SystemRoot%\System32` 前置到 `PATH`，让 Windows 内置 bsdtar 先于 Git 的 GNU tar 命中 |
 | primary runtime 资产下载速率极低，或 `prepare:primary-runtime` 直接报 `fetch failed` / `Connect Timeout Error` | 上游对锁定资产只做一次 `fetch`：不重试、没有镜像开关、没有回退；而 nodejs.org 与 `python-build-standalone` 的 GitHub release 通道在本机时好时坏 | 构建链在打包前预取同一批锁定资产，走 registry 镜像的 `/-/binary/` 树、按 `lock.json` 的 SHA-256 校验后写入产品脚本复用的缓存，打包阶段因此只读本地缓存；镜像覆盖不到的通道用 `DSH_PRIMARY_RUNTIME_MIRROR` / `DSH_PRIMARY_RUNTIME_PYPI_MIRROR` 指定（见「联网下载」） |
 | 发布 DevTools 时 `rename` 报 `EPERM`，Host bundle 失败 | 上游 `packages/experimental/inspector/scripts/build-devtools.ts` 用目录 `rename` 发布 `lib/devtools`；Windows 在刚写完的目录尚未完全释放时拒绝该重命名，脚本不重试 | 构建链对该上游脚本应用构建期补丁，发布改为带退避重试的 `rename`，重试耗尽后回退到递归复制（见「构建期源码补丁」） |
+| 打包链在 `runtime:smoke` 或 packaged-runtime smoke 断言全部通过后静默挂起，构建长时间无输出 | 两处上游 smoke 启动的 Host 进程在断言结束后不退出（`host.stop()` 不返回），脚本没有超时 | 两处 smoke 各有一个环境变量跳过：`DSH_SKIP_DESKTOP_RUNTIME_SMOKE=1`（`prepare-dsh.ts`）与 `DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1`（`package-target.ts`，构建链以补丁注入）；跳过前日志已打印各条断言的结果，验收改以启动后的应用加载与交互为准 |
+| 应用启动即退出，`<user-data-dir>\logs\crash-*-renderer.log` 只有 `Desktop renderer exited: crashed` | 构建产物位于工作区内，exe 继承 Low 完整性标签；或该主机的 GPU 进程无法启动 | 先按 [windows-acl-low-integrity-label.md](windows-acl-low-integrity-label.md) 把启动链 exe 恢复为 Medium；仍崩溃时以 `--no-sandbox --disable-gpu` 启动验收 |
 
 ## 构建期源码补丁
 
@@ -124,7 +126,9 @@ Electron 与 electron-builder 的下载镜像不硬编码，而是从 npm regist
 
 `syncSource` 的脏检出检查对补丁文件例外：未提交改动全部是补丁文件时，构建先还原它们再继续；存在其他改动时仍按原规则中止。该例外只用于恢复上一次构建中断留下的状态。
 
-当前补丁针对 DevTools 的发布步骤：`rename` 对 `EPERM`、`EACCES` 与 `EBUSY` 逐次退避重试，重试耗尽后改用递归复制。升级 `deepseek-harness` 后若锚点失配，按新文件内容更新 `SOURCE_PATCHES`。
+当前补丁针对两处上游步骤：DevTools 的发布（`rename` 对 `EPERM`、`EACCES` 与 `EBUSY` 逐次退避重试，重试耗尽后改用递归复制），以及打包链末尾 packaged-runtime smoke 的受控跳过（`DSH_SKIP_DESKTOP_PACKAGE_SMOKE=1`，见「已知上游缺陷与规避」）。带 `env` 的补丁项只在该环境变量非空时应用，其余构建不受影响。升级 `deepseek-harness` 后若锚点失配，按新文件内容更新 `SOURCE_PATCHES`。
+
+`source` 检出的未提交改动全部是补丁文件时，`syncSource` 先还原它们再继续；存在其他改动时中止。该例外只用于恢复上一次构建中断留下的状态：干净的检出上没有任何补丁残留，因此它不掩盖来源不明的改动。
 
 ## 未签名与 SmartScreen
 
