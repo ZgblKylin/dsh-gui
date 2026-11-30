@@ -117,6 +117,7 @@ Electron 与 electron-builder 的下载镜像不硬编码，而是从 npm regist
 | 发布 DevTools 时 `rename` 报 `EPERM`，Host bundle 失败 | 上游 `packages/experimental/inspector/scripts/build-devtools.ts` 用目录 `rename` 发布 `lib/devtools`；Windows 在刚写完的目录尚未完全释放时拒绝该重命名，脚本不重试 | 构建链对该上游脚本应用构建期补丁，发布改为带退避重试的 `rename`，重试耗尽后回退到递归复制（见「构建期源码补丁」） |
 | 打包链在 `runtime:smoke` 或 packaged-runtime smoke 断言全部通过后静默挂起，构建长时间无输出 | 两处上游 smoke 启动的 Host 进程在断言结束后不退出（`host.stop()` 不返回），脚本没有超时 | `build:desktop` 默认把 `DSH_SKIP_DESKTOP_RUNTIME_SMOKE` 与 `DSH_SKIP_DESKTOP_PACKAGE_SMOKE` 设为 `1`（脚本内 `??=`，见下节），两处 smoke 因此被跳过；想把某处 smoke 跑回来时把对应变量设为空字符串。跳过前日志已打印各条断言的结果，验收改以启动后的应用加载与交互为准 |
 | 应用启动即退出，`<user-data-dir>\logs\crash-*-renderer.log` 只有 `Desktop renderer exited: crashed` | 构建产物位于工作区内，exe 继承 Low 完整性标签；或该主机的 GPU 进程无法启动 | 先按 [windows-acl-low-integrity-label.md](windows-acl-low-integrity-label.md) 把启动链 exe 恢复为 Medium；仍崩溃时以 `--no-sandbox --disable-gpu` 启动验收 |
+| 首次启动弹出「应用无法启动或已意外停止」，报 `desktop web: failed to load plugins/??@deepseek-ai/dsh-client-modules/client.js&rev=…`，诊断报告记 `source: web-boot` | 上游未定位：请求在转发到 Host 时被重置（`read ECONNRESET`），复现集中在桌面版重建或升级后的首次启动，Host 首次客户端组合期间 | 关闭弹窗后重启应用一次即可正常加载；第二次及之后的启动未复现。同类记录见 [2026-11-07-harness-upgrade-v0-2-2-alpha-3.md](2026-11-07-harness-upgrade-v0-2-2-alpha-3.md) |
 
 ## 构建期源码补丁
 
