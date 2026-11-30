@@ -797,21 +797,28 @@ fn fetch_session_cookie(port: u16, token: &str) -> Result<Option<String>, String
     let Some((head, _)) = head.split_once("\r\n\r\n") else {
         return Ok(None);
     };
+    Ok(session_cookie_from_head(head))
+}
+
+/// First `name=value` pair of a response head's `Set-Cookie` field, with the
+/// field name matched case-insensitively and the pair returned unchanged.
+/// Cookie names and values are case-sensitive (the harness derives both from
+/// base64url), so folding the whole line to lowercase to find the field name
+/// yields a cookie the harness never accepts.
+fn session_cookie_from_head(head: &str) -> Option<String> {
     for line in head.lines().skip(1) {
-        if let Some(value) = line.to_ascii_lowercase().strip_prefix("set-cookie:") {
-            let first = value
-                .trim()
-                .split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string();
-            if first.contains('=') {
-                return Ok(Some(first));
-            }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("set-cookie") {
+            continue;
+        }
+        let pair = value.trim().split(';').next().unwrap_or("").trim();
+        if pair.contains('=') {
+            return Some(pair.to_string());
         }
     }
-    Ok(None)
+    None
 }
 
 /// Owns the harness child process for the app's lifetime and guarantees it
@@ -1947,6 +1954,12 @@ fn run_harness_loop(
         match wait_ready(&mut process, port, HARNESS_BOOT_TIMEOUT) {
             Ok(auth) => {
                 log_status(&root, &format!("harness ready at {}", auth.web_url));
+                if auth.cookie.is_none() && auth.web_url.contains("?token=") {
+                    log_status(
+                        &root,
+                        "the harness issued a launch token but the shell could not mint its session cookie; built-in RPCs (remote connections, changelog) will answer 401",
+                    );
+                }
                 let mut state = harness_slot(&slot);
                 state.pid = Some(pid);
                 state.cookie = auth.cookie;
@@ -2343,7 +2356,7 @@ fn main() {
 mod tests {
     use super::{
         encode_path_segment, ensure_loopback_port_available, external_http_url, job::KillJob,
-        loopback_listener_pid, parse_launch_token, response_error,
+        loopback_listener_pid, parse_launch_token, response_error, session_cookie_from_head,
     };
     use std::net::TcpListener;
     use std::time::Duration;
@@ -2356,6 +2369,32 @@ mod tests {
         );
         assert_eq!(parse_launch_token("dsh web: http://127.0.0.1:4567/"), None);
         assert_eq!(parse_launch_token(""), None);
+    }
+
+    /// The shell echoes the minted cookie verbatim on later calls. Its name and
+    /// signed value are case-sensitive base64url, so only the field name is
+    /// matched case-insensitively.
+    #[test]
+    fn session_cookie_keeps_its_case() {
+        let head = concat!(
+            "HTTP/1.1 303 See Other\r\n",
+            "location: ./\r\n",
+            "Set-Cookie: dsh-auth-AbC-123=v1.EyJhVXRob3JpdHki.XyZ_sig; Max-Age=2592000; Path=/; HttpOnly\r\n",
+            "Cache-Control: no-store\r\n",
+        );
+        assert_eq!(
+            session_cookie_from_head(head),
+            Some("dsh-auth-AbC-123=v1.EyJhVXRob3JpdHki.XyZ_sig".to_string())
+        );
+        // The field name is matched case-insensitively; the first one wins.
+        assert_eq!(
+            session_cookie_from_head("HTTP/1.1 303 See Other\r\nset-cookie: A=b; Path=/\r\nSET-COOKIE: C=d"),
+            Some("A=b".to_string())
+        );
+        assert_eq!(
+            session_cookie_from_head("HTTP/1.1 200 OK\r\ncache-control: no-store"),
+            None
+        );
     }
 
     /// Only browsable links may reach `ShellExecuteW`: a `file:` or custom
