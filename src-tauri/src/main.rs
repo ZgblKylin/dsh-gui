@@ -2402,8 +2402,8 @@ mod tests {
     #[test]
     fn only_link_schemes_reach_the_system_opener() {
         assert_eq!(
-            external_http_url(" https://github.com/omdsh-dev/DSH-better-sidebar ").expect("https"),
-            "https://github.com/omdsh-dev/DSH-better-sidebar"
+            external_http_url(" https://github.com/liguobao/ds-harness-remote ").expect("https"),
+            "https://github.com/liguobao/ds-harness-remote"
         );
         assert!(external_http_url("http://127.0.0.1:3080/?token=x").is_ok());
         assert!(external_http_url("mailto:someone@example.com").is_ok());

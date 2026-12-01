@@ -12,7 +12,7 @@
  *
  * 功能：设置页新增「Skill & MCP」分区，用于浏览、启停与删除 skills，以及增删、
  * 启停 `mcp-client` 服务器（经 `ctx.loader` 热应用）；安装 `dsh-better-sidebar`
- * 时另在右侧栏提供 MCP 实时状态面板（可选 peer，本工程已安装）。
+ * 时另在右侧栏提供 MCP 实时状态面板（可选 peer，本工程未安装）。
  *
  * host 半的 `inject` 为 `loader`、`tools`，并从 `ctx.skills` 读取技能目录。包声明
  * `dsh.bundle.patch`，其 `cordis.patch.yml` 插入 entry（id `skill-mcp-center`，

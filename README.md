@@ -168,17 +168,6 @@ new-connection dialog, local backend start, and the Docker `exec` backend
 described above (see `plugins/remote/dsh-remote/docs/`). SSH connections are
 served by `dsh-desktop-tabs` (below) and share their configuration and remote
 `dsh-gui` tmux sessions between the Tauri and desktop shells.
-- **`dsh-sidebar-qa`** — select conversation text → right-panel follow-up
-  question in a dedicated same-workspace session (`❓追问·<主题>`), without
-  interrupting the main conversation; thin consumer of `dsh-better-sidebar`
-  (see `plugins/better-sidebar/`; installed by the
-  better-sidebar wrapper, after dsh-better-sidebar).
-- **`dsh-better-sidebar`** — service-first sidebar workbench (right sidebar
-  + bottom panel): per-session explorer, CodeMirror editor + file viewers
-  (image/PDF/Markdown/HTML/code), real terminal (xterm.js + node-pty with
-  reconnect replay; optional `terminal_*` model tools, off by default), Git
-  panel, embedded browser, and background-job page (see
-  `plugins/better-sidebar/`).
 - **`dsh-ai-update`** — browser-half bridge behind the update dialog's AI
   update buttons: receives the shell's `dsh-gui:ai-update` message, returns
   to the new-session home, selects the dsh-gui workspace, auto-selects the
@@ -577,11 +566,10 @@ previous version was mounted manually before gaining a bundle declaration, the
 shared installer removes its matching legacy insert during reinstall to avoid a
 duplicate Loader entry.
 
-`plugins/better-sidebar`, `plugins/deep-whale` and `plugins/dsh-web-ui` install
-several npm packages each, every one at its own registry `latest`:
-`better-sidebar` installs `dsh-better-sidebar` then `dsh-sidebar-qa`,
-`deep-whale` the persistent skin manager and the two mutually exclusive skins,
-and `dsh-web-ui` three bundles of its distribution repo —
+`plugins/deep-whale` and `plugins/dsh-web-ui` install several npm packages
+each, every one at its own registry `latest`: `deep-whale` the persistent skin
+manager and the two mutually exclusive skins, and `dsh-web-ui` three bundles of
+its distribution repo —
 `@linxin666/dsh-client-ui-web-ui-settings` (ordered first),
 `@linxin666/dsh-client-ui-skill-explorer` and `@linxin666/dsh-usage`. Every one
 of those packages declares `dsh.bundle.patch`, so

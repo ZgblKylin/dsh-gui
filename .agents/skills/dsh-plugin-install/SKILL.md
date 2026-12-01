@@ -1,7 +1,7 @@
 ---
 name: dsh-plugin-install
 description: 安装 / 卸载 DSH 插件到 profile 的标准流程，涵盖 npm 包、git 源码、本地 tgz、目录等所有受管安装方式，以及源码编译安装（third_party + tsdown 构建 + pnpm pack）的要点与沙箱提权规则。使用 dsh plugin --profile <profile> add --help 作为权威安装方式列表。dsh-gui 环境一律自托管（DSH_HOME=<runtime-root>/.dsh，web profile），不装系统全局。
-whenToUse: 用户要求安装、卸载、更新某个 DSH 插件（如 dsh-better-sidebar、dsh-sidebar-qa、dsh-git-remotes），或询问插件怎么装、装到哪个 profile、源码插件如何编译安装时使用。
+whenToUse: 用户要求安装、卸载、更新某个 DSH 插件（如 dsh-pet、dshmarket、deep-whale），或询问插件怎么装、装到哪个 profile、源码插件如何编译安装时使用。
 ---
 
 # 安装 DSH 插件

@@ -5,8 +5,8 @@ Local DeepSeek Harness plugin wrappers, in the same preset-style layout as
 `install.mjs`. A wrapper installs either published npm packages, each tracking
 its registry `latest` at install time (`plugins/harness/` keeps exact
 harness-version pins instead), or an in-tree package directory it also owns.
-A wrapper may install several npm packages in one script (`better-sidebar` two,
-`deep-whale` three, `dsh-web-ui` three). The `harness` wrapper owns the official
+A wrapper may install several npm packages in one script (`deep-whale` three,
+`dsh-web-ui` three). The `harness` wrapper owns the official
 dsh-family plugins it installs as one flat group: `browser-use.mjs` installs the
 Playwright MCP browser provider (the exclusive `dsh-browser-use` registration
 service + the experimental provider — see `harness/README.md`), and
@@ -189,8 +189,6 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
 本仓库的更新面板（外壳与 desktop 插件两个入口）扫描这些脚本：精确版本行对比脚本 pin 与 registry 最新版本，`@latest` 行对比**当前 profile 已安装版本**与 registry 中**窗口内可安装的最新版本**；「更新」对精确版本行改写 pin 后重跑脚本，对 `@latest` 行直接重跑脚本，不需要改代码（行模型见 `docs/dsh-gui/update-check.md`）。
 
 - [dshmarket](https://github.com/dsh-market/dsh-market) npm包（跟踪 `dshmarket@latest`；`@deepseek-ai/dsh-settings` peer 自 1.66.4 起纳入 0.2 线，属硬下限——更早的发布会被 0.2.3-alpha.3 的准入闸门拒绝，安装前置检查直接失败；1.70.0 起 peer 检查按 `includePrerelease` 接纳 prerelease 宿主线，1.73.x 沿用同一区间（`^0.2.1-alpha.3 || ^0.2.1-rc.1`））
-- [DSH-better-sidebar](https://github.com/omdsh-dev/DSH-better-sidebar) npm包（跟踪 `dsh-better-sidebar@latest`；0.2.2 线的发布把 14 条 `@deepseek-ai/dsh-*` peer 定为 `^0.2.2-rc.1` 一类区间，与本工程 pinned 的 `dsh-v0.2.3-alpha.3` 匹配；host inject 为 `webServer / sessions / connection / tools`，不引用 0.2.1-alpha.1 起已删除的 `webRuntime`），右列交由 DSH 原生右侧栏承载、插件把各 tab 类型注册为原生 tab 并只保留底部工作台与 `ctx.betterSidebar` 服务；0.30.0 起侧聊模型切换走 `agent.model.select()`。install.mjs 先装本插件再装下方的 dsh-sidebar-qa
-  - [dsh-sidebar-qa](https://github.com/chenruot/dsh-sidebar-qa) npm包（跟踪 `dsh-sidebar-qa@latest`；host 半用 Config + volatile、按 profile 条目 id 寻址，设置项可持久化；信任围栏读 `webStartup`，LAN/`--trusted-host` 访问 `/sidebarqa/api` 不再恒 403，client 半显示失败原因；manifest 的 `engines.dsh >=0.1.7-alpha.1` 覆盖 0.2.3-alpha.3；自 v1.0.0 起收敛为原生单后端，manifest 层不声明 `dsh-better-sidebar` peer）
 - [dsh-deep-whale](https://github.com/Small-tailqwq/dsh-deep-whale) npm包（两套皮肤 maid-atelier、orca-link 与常驻 skin-manager 各自跟踪 `latest`；`@smalltailqwq/dsh-client-ui-skin-*` 三包按上游 INSTALL.md 顺序安装。皮肤的 peer 为 `@deepseek-ai/dsh >=0.2.2-rc.3 <0.2.3-0`，上界 `<0.2.3-0` 不接纳 pinned 的 `0.2.3-alpha.3`，上游尚无覆盖 0.2.3 线的发布，wrapper 因此给两个皮肤传 `exempt`、按精确版本接受风险，其 `skin.json` 记 `dshCompatibility`（仅「验证于」展示，不参与准入判定）；manager 的 `>=0.1.7-rc.1` 无上界，自行满足 `0.2.3-alpha.3` 的准入闸门，无需 `exempt`；wrapper 并清理旧 `@dsh-external/*` 占位 scope 的残留键）
 - [dsh-web-ui](https://github.com/zhu1090093659/dsh-web-ui) 安装部分内容，见下方列表（三个包各自跟踪 `latest`）
   - [@linxin666/dsh-client-ui-web-ui-settings](https://www.npmjs.com/package/@linxin666/dsh-client-ui-web-ui-settings) npm包
@@ -211,10 +209,10 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
 - [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) npm包（跟踪 `dsh-pet@latest`；9 条 `@deepseek-ai/dsh*` peer 为 `^0.2.0-rc.1`，覆盖 0.2.3-alpha.3 的准入闸门，无需精确版本例外；包内 `dsh.compatibility.dshReleases` 列表仅作「验证于」展示、不参与准入判定），默认安装：host 半 inject 为 `webServer / agentDefaultModel / credentials / llm / commands / connection`，`agentDefaultModel` 由 base bundle 提供，`connection` 供桌面模式的「打开 AI 设置」使用；client 半的本地 inject（`src/client/app.ts`）为 `slots / locale / connection / remote / remote.commands / commandUi`，其中 `commandUi`（官方 dsh-client-ui-commands 的「/」命令服务，随 web-app bundle 挂载）就绪后 `/pet` 选择框才注册；声明层 `dsh.client.inject` 只列 `@deepseek-ai/dsh-client-connection`（随 web-app bundle 挂载）；系统通知走 host 转发通道（host 半监听 `session/event` / `agent/error`，把帧落在 `/dsh-pet-7340/notify`，浏览器半每秒轮询该路由）。0.4.x 新增语音播报（`@andresaya/edge-tts`）、睡觉/说梦话、待办提醒、点击音效与系统托盘等，默认配置键由包内 `assets/config.jsonc` 提供；用户层配置为 `$DSH_HOME/dsh-pet/main-config.jsonc`（旧 `main-config.json` 仍被读取并迁移），安装后自动注入 `display:"web"` 屏蔽桌面 Electron 模式（见 [dsh-pet/README.md](dsh-pet/README.md)）
 - [dsh-commandcode-provider](https://github.com/Mars-Sea/dsh-commandcode-provider) npm包（跟踪 `@mars-sea/dsh-commandcode-provider@latest`；`engines.dsh` 为析取区间 `>=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-alpha.2 <0.2.3-0`，上界 `<0.2.3-0` 不接纳 pinned 的 `0.2.3-alpha.3`，上游尚无覆盖 0.2.3 线的发布，wrapper 因此为其 latest 解析出的精确版本传 `exempt`、按精确版本接受风险（例外按「精确包版本 + 精确运行时版本」生效）；准入闸门只按 `engines.dsh` 判定，其 `@deepseek-ai/dsh-*` peer 区间与之相同；`dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；注意 `engines.node >=24.9`，低于 harness 0.2.3-alpha.3 的 `^24.22.3 || >=26.13.1`；其 bundle 层插入 entry id `llm-commandcode`）
 - [dsh-pause](https://github.com/better-er/dsh-pause) npm包（跟踪 `dsh-pause@latest`；「DSH·暂停」：host 半在 `agent/pre-step` waterfall 上卡出暂停点（每个 turn 的首次请求不停、不打断在途调用），browser 半经 `conversation.input.right` slot 在 composer 工具行渲染开关与放行控件，会话开关默认关闭（Config `defaultEnabled`）；另有键盘 Pause 键切换，以及模型空闲且输入为空时连按两次回车的「强制继续」（经 `agent.followup` 送一条内容为空的唤醒消息，不产生用户消息）；RPC 走插件向 webServer 自注册的 `/dsh-pause` 前缀路由。manifest 无 `engines.dsh`，六条 `@deepseek-ai/dsh*` peer 均为 `^0.2.0-rc.2`，覆盖 0.2.3-alpha.3 的准入闸门、无需例外（另有非 dsh 的 `@deepseek-ai/schemastery >=3.18.0` peer，不进准入闸门）；`engines.node` 声明 `>=26.3.1`，与 harness 的 `^24.22.3 || >=26.13.1` 不同，profile 未开 `engine-strict` 故只告警。包声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-pause`）
-- [dsh-skill-mcp-center](https://github.com/Max-Null/dsh-skill-mcp-center) npm包（跟踪 `@max-null/dsh-skill-mcp-center@latest`；仓库侧只有 wrapper 的 `install.mjs`，包以发布形态提供预构建 `dist/` 与 `client.js`，无构建步骤。host 半 inject 为 `loader` / `tools` 并从 `ctx.skills` 读取技能目录；client 半在设置页新增「Skill & MCP」分区，`dsh-better-sidebar` 存在时另在右侧栏提供 MCP 实时状态面板（可选 peer，本工程已安装）。manifest 无 `engines.dsh`，准入闸门按 `@deepseek-ai/dsh*` peer（`>=0.1.1-rc.1 <0.3.0`）放行 0.2.3-alpha.3；声明 `dsh.bundle.patch`，entry id `skill-mcp-center`）
+- [dsh-skill-mcp-center](https://github.com/Max-Null/dsh-skill-mcp-center) npm包（跟踪 `@max-null/dsh-skill-mcp-center@latest`；仓库侧只有 wrapper 的 `install.mjs`，包以发布形态提供预构建 `dist/` 与 `client.js`，无构建步骤。host 半 inject 为 `loader` / `tools` 并从 `ctx.skills` 读取技能目录；client 半在设置页新增「Skill & MCP」分区，`dsh-better-sidebar` 存在时另在右侧栏提供 MCP 实时状态面板（可选 peer，本工程未安装）。manifest 无 `engines.dsh`，准入闸门按 `@deepseek-ai/dsh*` peer（`>=0.1.1-rc.1 <0.3.0`）放行 0.2.3-alpha.3；声明 `dsh.bundle.patch`，entry id `skill-mcp-center`）
 - [ds-harness-remote](https://github.com/liguobao/ds-harness-remote) npm包（跟踪 `ds-harness-remote@latest`；DSH Remote：低延迟 P2P 端到端加密的远程访问插件，PC / 移动端 / Remote Web 可远程继续本机 Harness 会话与工作区，不开放公网监听端口、无需路由端口转发；host 半向官方 `tools` service 注册 `remote_*` 工具组（列出在线机器与工作区、读写 / 创建会话、收发消息、上下传文件），client 半在设置页提供 Remote 面板。开发基线为 `dsh-v0.2.2-rc.1`；manifest 无 `engines.dsh`，`@deepseek-ai/dsh*` peer 均为 `>=0.2.2-0 <0.2.3-0` 等多段区间，按 `includePrerelease` 覆盖 pinned 的 0.2.3-alpha.3、无需精确版本例外；声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `ds-harness-remote`，bundle 层只插这一行、不含 dsh-TUI 条件行（上游注明「dsh-TUI 集成推迟到后续版本」，本版本只出 Desktop / Web Host 面），不写手工 insert；`@roamhq/wrtc` 是可选原生 WebRTC 依赖（安装失败按 optional 跳过）。与内建 `dsh-remote` 的本机后端 / Docker 连接方案相互独立，可同时安装）
 - [dsh-you-should-know](https://github.com/lolipop-1x1/dsh-you-should-know) npm包（跟踪 `dsh-you-should-know@latest`；「You Should Know」任务提醒插件：host 半在主会话模型请求扩展点捕获完整请求快照，按步长后台用独立观察者模型（默认跟随主会话模型）判断值得理解的重要事实、方案取舍与背景知识，browser 半在输入框上方以可收起的浮层展示提醒，支持按需解释、标记已了解、带回主会话继续讨论与独立设置（语言 / 观察模型 / 步长 / 每轮上限）。manifest 无 `engines.dsh`，五条 `@deepseek-ai/dsh*` peer（`dsh-agent` / `dsh-client-connection` / `dsh-llm` / `dsh-session` / `dsh-storage-domain`）均为 `>=0.2.0-rc.2 <0.3.0-0`，按 `includePrerelease` 覆盖 pinned 的 0.2.3-alpha.3、无需精确版本例外；另有非 dsh 的 `@deepseek-ai/cordis ^4.0.4 || ^4.0.5-alpha.1` peer（闸门不评估，运行时 cordis 4.x 线满足 `^4.0.4`）；`engines.node >=22.19.0` 无碍；发布包含预构建 `dist/`、无本地构建步骤；声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-you-should-know`，不写手工 insert）
-- connection-compat（in-tree 包，无构建、零运行时依赖）：`plugins/connection-compat/dsh-connection-compat/` 把 `@deepseek-ai/dsh-client-connection` 移除的 `connection.requestRejection` 补回 `connection` 服务，供仍用该方法做自注册 HTTP/WS 路由信任围栏的第三方插件（`dsh-better-sidebar`、`dsh-pause`、`ds-harness-remote`、deep-whale 皮肤管理器）继续工作；实现是上游 `dsh-v0.2.2-rc.5` 的 `admit(request)` 委派，放行返回 `undefined`，拒绝返回 401、403 或 503。包不声明 `dsh.bundle.patch`，wrapper 用显式 `mount` 写 insert 行 `connection-compat`。harness 恢复该方法、或依赖方改用 `admit` 后移除。
+- connection-compat（in-tree 包，无构建、零运行时依赖）：`plugins/connection-compat/dsh-connection-compat/` 把 `@deepseek-ai/dsh-client-connection` 移除的 `connection.requestRejection` 补回 `connection` 服务，供仍用该方法做自注册 HTTP/WS 路由信任围栏的第三方插件（`dsh-pause`、`ds-harness-remote`、deep-whale 皮肤管理器）继续工作；实现是上游 `dsh-v0.2.2-rc.5` 的 `admit(request)` 委派，放行返回 `undefined`，拒绝返回 401、403 或 503。包不声明 `dsh.bundle.patch`，wrapper 用显式 `mount` 写 insert 行 `connection-compat`。harness 恢复该方法、或依赖方改用 `admit` 后移除。
 
 - session-log-relay（in-tree 包，无构建、零运行时依赖）：`plugins/session-log-relay/dsh-session-log-relay/` 在会话使用非 DeepSeek 模型时补发会话日志。两个触发点：`agent/pre-step` 每 `everySteps`（默认 10）个可补发步骤、以及 `purpose: 'compaction'` 的 `llm/stream` 转发前，调用 `ctx.llm.stream` 向配置的 DeepSeek 路由发一次 `maxTokens: 1` 的请求，由 `dsh_session_log` 扩展字段随请求上传；provider 命中 `deepseek-official` 或 `deepseek-account` 的步骤跳过且不计步。包不声明 `dsh.bundle.patch`，wrapper 用显式 `mount` 写 insert 行 `session-log-relay`；配置在 profile `cordis.patch.yml` 该行的 `config:` 下，需要可用的 DeepSeek 凭据与已注册的补发路由。
 
@@ -273,7 +271,7 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   `connection` service: the method is the delegation to `admit(request)` that
   `@deepseek-ai/dsh-client-connection` removed, and third-party plugins still
   call it as the trust fence of their self-registered HTTP and WebSocket routes
-  (`dsh-better-sidebar`, `dsh-pause`, `ds-harness-remote`, the deep-whale skin
+  (`dsh-pause`, `ds-harness-remote`, the deep-whale skin
   manager). An admission that yields a peer returns `undefined` (allow);
   otherwise the admission's rejection status (401, 403 or 503) is returned,
   matching the runtime's own admission semantics. It injects both `connection`
@@ -297,40 +295,6 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   row (`session-log-relay`); its `config:` block lives on that row. A DeepSeek
   credential and a registered relay route are required. See
   `session-log-relay/dsh-session-log-relay/README.md`.
-- `better-sidebar` — npm wrapper whose `install.mjs` installs two upstream
-  packages (`omdsh-dev/DSH-better-sidebar` and `ChenRuoT/dsh-sidebar-qa`) in
-  order, each tracking its own registry `latest` — `dsh-better-sidebar` FIRST
-  (14 条 peerDeps 为 `^0.2.2-rc.1` 一类 0.2 区间，与本工程 pinned harness 的
-  0.2.3-alpha.3 匹配；host inject 为
-  `webServer / sessions / connection / tools`，不引用 0.2.1-alpha.1 起已删除的
-  `webRuntime`；侧聊模型切换走 `agent.model.select()`),
-  then `dsh-sidebar-qa`
-  (the same order ends up in `dsh.profile.bundles`;
-  `dsh-sidebar-qa` dropped the better-sidebar peer in v1.0.0, so its position
-  only preserves the existing layout. **当前最新版仍未适配**：`session.follow`
-  没传 `activate: true`，0.2.2 起跟随冷会话不再自动激活 agent，见
-  `install.mjs` 头部注释).
-  - `DSH-better-sidebar` — service-first sidebar workbench (tab types on DSH's
-    native right sidebar + its own bottom panel) with per-session explorer,
-    CodeMirror editor and
-    file-viewer registry (image/PDF/Markdown/HTML/code/binary), real
-    terminal (xterm.js + node-pty, reconnect replay, optional `terminal_*`
-    model tools — **off by default**), Git panel, embedded browser,
-    background-job page, and the `ctx.betterSidebar` extension API. It
-    declares `dsh.bundle.patch`, so `dsh plugin add` mounts it through its
-    own bundle layer (no manual cordis insert). It is the successor to the
-    former `terminal` / `file-explorer` wrappers, now removed from this
-    repository. See the upstream repository.
-  - `dsh-sidebar-qa` — select conversation text → right-panel follow-up
-    question → a dedicated same-workspace session (`❓追问·<主题>`) that never
-    interrupts the main conversation. Since v1.0.0 it is a native-only sidebar
-    port that no longer declares `dsh-better-sidebar` as a peer (it resolves the
-    host icon set by name after DSH 0.1.7 renamed it) and declares
-    `dsh.bundle.patch`, so it mounts through its own bundle layer. 1.2.0 makes
-    its settings persist (Config + volatile, addressed by the profile entry
-    id); 1.2.1 moves the trust fence from the removed `webRuntime` to
-    `webStartup`, fixing the LAN/`--trusted-host` 403 on `/sidebarqa/api`. See
-    the upstream repository.
 - `plugin-market` — npm wrapper for the visual plugin market (browse/search and
   one-click install of community plugins), installing `dshmarket` at its
   registry `latest` (per the 安装方式 section). The version is a hard floor on
@@ -449,7 +413,7 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   plugin adds a "Skill & MCP" settings section for browsing, enabling and
   deleting skills and for adding, editing, enabling and removing `mcp-client`
   servers (hot-applied through `ctx.loader`), plus an MCP live-status sidebar
-  tab when `dsh-better-sidebar` is installed (optional peer, mounted here). Its
+  tab when `dsh-better-sidebar` is installed (optional peer, not installed here). Its
   host half injects `loader` and `tools` and reads the skill catalog from
   `ctx.skills`. The package declares `dsh.bundle.patch`, so `dsh plugin add`
   reconciles it into `dsh.profile.bundles` and it mounts through its own bundle
