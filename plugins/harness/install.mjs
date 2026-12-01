@@ -12,3 +12,4 @@
 import './browser-use.mjs'
 import './auto-review-model.mjs'
 import './cua-windows.mjs'
+import './sidechat.mjs'

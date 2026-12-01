@@ -9,8 +9,9 @@ A wrapper may install several npm packages in one script (`better-sidebar` two,
 `deep-whale` three, `dsh-web-ui` three). The `harness` wrapper owns the official
 dsh-family plugins it installs as one flat group: `browser-use.mjs` installs the
 Playwright MCP browser provider (the exclusive `dsh-browser-use` registration
-service + the experimental provider — see `harness/README.md`). Computer Use is
-not installed by any wrapper here: `dsh-v0.2.3-alpha.3` ships it as the
+service + the experimental provider — see `harness/README.md`), and
+`sidechat.mjs` installs the experimental `/side` side-conversation client
+plugin. Computer Use is not installed by any wrapper here: `dsh-v0.2.3-alpha.3` ships it as the
 optional bundle `@deepseek-ai/dsh-cua-bundle`, switched on in the plugin page;
 on Windows, `cua-windows.mjs` builds the native helper that bundle's provider
 needs and turns the bundle on for the profile.
@@ -28,6 +29,7 @@ plugins/
 ├─ harness/
 │  ├─ install.mjs        # entry: loads each plugins/harness/*.mjs installer in order
 │  ├─ browser-use.mjs    # Browser Use: exclus. service + Playwright MCP provider
+│  ├─ sidechat.mjs      # Side conversations: /side forks into the right Sidebar
 │  ├─ cua-windows.mjs    # Computer Use (Windows): build the native helper, enable the cua bundle
 │  ├─ auto-review-model.mjs  # Auto review model override: installs the in-tree package
 │  └─ auto-review-model/ # in-tree package: reviewer provider/model redirect layer
@@ -204,6 +206,7 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   - Auto review（无本地包，官方可选 bundle）：`@deepseek-ai/dsh-experimental-auto-review` 随 dsh 安装提供并列入 harness 的 `OPTIONAL_BUNDLES`，由插件页「自动授权审查」开关写入 `dsh.profile.bundles`，本 wrapper 不安装它
   - Auto review 模型覆盖（in-tree 包）：`dsh-auto-review-model` 位于 `plugins/harness/auto-review-model/`，在 `llm/stream` waterfall 上把 `purpose: 'auto-review'` 的审查请求改派到配置的 provider/model；与「自动授权审查」开关独立，`enabled: false` 或未配置路由时不注册监听；客户端半在插件信息页提供开关与 provider/model 下拉，保存即时写入 profile 的 Cordis patch。依赖 harness 内部约定，升级后按包 README 的「Harness 升级检查清单」复核
   - Browser Use / Playwright MCP（无本地包）npm包 ×2：`@deepseek-ai/dsh-browser-use@0.2.3-alpha.3`（独占浏览器提供方注册服务）与 `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.2.3-alpha.3`（逐 Session Chromium 工具）；两包均不声明 `dsh.bundle.patch`，按普通依赖安装并由 wrapper 显式挂载两行 insert（提供方行带 `config: mode launch/headless`，Chromium 路径安装时探测）。默认安装：`mode: launch` 下每个存活 Session 各持一份浏览器客户端
+  - 侧栏对话（无本地包，官方实验插件）npm包：`@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.3`（注册 `/side` 命令、`sidechat` 资源提供者与右侧栏 tab；包声明 `dsh.bundle.patch`，由 bundle 层在 Web 各层之后插入 `ui-sidechat` 行，wrapper 不写手工 insert；默认 profile 不含它，靠本 wrapper 安装；从最后一个已完成回合分支，子对话记 `origin: 'side'`、左侧栏不列出）
   - Computer Use（官方可选 bundle，本仓库不安装本体；Windows 上由 `cua-windows.mjs` 构建 helper 并启用）：`@deepseek-ai/dsh-cua-bundle` 列入 harness 的 `OPTIONAL_BUNDLES`，由插件页「实验性插件 → 计算机使用」开关写入 profile 的 `dsh.profile.bundles`；它的 patch 挂载 `cua-provider-registry`（`@deepseek-ai/dsh-computer-use` 的独占注册服务）、`cua-windows` / `cua-macos` 平台提供方与 `ui-cua`（工具面 + `cuaAccess` 服务）。`ctx.computerUse` 独占，旧版 wrapper 的 `computer-use` / `computer-use-cua-driver-native` 两行必须移除，否则先注册的一方占位、cua 链报 `service "computerUse" has been registered`、客户端显示 `Service "cuaAccess" is unavailable`。Windows 的 npm 包不带 `dsh-cua-windows.exe`：`plugins/harness/cua-windows.mjs` 用 .NET 10 从子模块源码构建、把 `cua-windows` 行的 `config.helperPath` 指过去并启用 bundle；它同时是「官方发布二进制后删除本编译段」的检查点
 - [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) npm包（跟踪 `dsh-pet@latest`；9 条 `@deepseek-ai/dsh*` peer 为 `^0.2.0-rc.1`，覆盖 0.2.3-alpha.3 的准入闸门，无需精确版本例外；包内 `dsh.compatibility.dshReleases` 列表仅作「验证于」展示、不参与准入判定），默认安装：host 半 inject 为 `webServer / agentDefaultModel / credentials / llm / commands / connection`，`agentDefaultModel` 由 base bundle 提供，`connection` 供桌面模式的「打开 AI 设置」使用；client 半的本地 inject（`src/client/app.ts`）为 `slots / locale / connection / remote / remote.commands / commandUi`，其中 `commandUi`（官方 dsh-client-ui-commands 的「/」命令服务，随 web-app bundle 挂载）就绪后 `/pet` 选择框才注册；声明层 `dsh.client.inject` 只列 `@deepseek-ai/dsh-client-connection`（随 web-app bundle 挂载）；系统通知走 host 转发通道（host 半监听 `session/event` / `agent/error`，把帧落在 `/dsh-pet-7340/notify`，浏览器半每秒轮询该路由）。0.4.x 新增语音播报（`@andresaya/edge-tts`）、睡觉/说梦话、待办提醒、点击音效与系统托盘等，默认配置键由包内 `assets/config.jsonc` 提供；用户层配置为 `$DSH_HOME/dsh-pet/main-config.jsonc`（旧 `main-config.json` 仍被读取并迁移），安装后自动注入 `display:"web"` 屏蔽桌面 Electron 模式（见 [dsh-pet/README.md](dsh-pet/README.md)）
 - [dsh-commandcode-provider](https://github.com/Mars-Sea/dsh-commandcode-provider) npm包（跟踪 `@mars-sea/dsh-commandcode-provider@latest`；`engines.dsh` 为析取区间 `>=0.2.1-rc.2 <0.2.2-0 || >=0.2.2-alpha.2 <0.2.3-0`，上界 `<0.2.3-0` 不接纳 pinned 的 `0.2.3-alpha.3`，上游尚无覆盖 0.2.3 线的发布，wrapper 因此为其 latest 解析出的精确版本传 `exempt`、按精确版本接受风险（例外按「精确包版本 + 精确运行时版本」生效）；准入闸门只按 `engines.dsh` 判定，其 `@deepseek-ai/dsh-*` peer 区间与之相同；`dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；注意 `engines.node >=24.9`，低于 harness 0.2.3-alpha.3 的 `^24.22.3 || >=26.13.1`；其 bundle 层插入 entry id `llm-commandcode`）

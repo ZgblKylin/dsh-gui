@@ -1,11 +1,12 @@
 # plugins/harness
 
-dsh 工程官方插件组：把 `@deepseek-ai/dsh-*` 官方实验插件统一在一个 wrapper 里管理。installer 平铺；`skills/` 与 `auto-review-model/` 包目录是仅有的子目录。`install.mjs` 是流水线入口，按顺序加载目录里的各插件 installer，`skills/` 存放 WSL 专用 skill 模板、由 `wsl-workarounds.mjs` 安装。本 wrapper 安装 Browser Use（Playwright MCP）与 Auto review 模型覆盖（本仓库自研的 in-tree 包）两组插件，并为 Windows 上的 Computer Use 构建官方要求的原生 helper（Windows 编译脚本）并启用官方可选 bundle `@deepseek-ai/dsh-cua-bundle`；Computer Use 本体不再由本仓库安装（见下文「Computer Use」）。Agent Teams 已内置在 web-app 组合中，旧的可选 bundle 已退役；Auto review 本体仍是随 dsh 安装提供的官方可选 bundle，由插件页开关直接管理，本 wrapper 不安装它。本 wrapper 不派生任何 preset。
+dsh 工程官方插件组：把 `@deepseek-ai/dsh-*` 官方实验插件统一在一个 wrapper 里管理。installer 平铺；`skills/` 与 `auto-review-model/` 包目录是仅有的子目录。`install.mjs` 是流水线入口，按顺序加载目录里的各插件 installer，`skills/` 存放 WSL 专用 skill 模板、由 `wsl-workarounds.mjs` 安装。本 wrapper 安装 Browser Use（Playwright MCP）、侧栏对话（`/side`，官方实验插件）与 Auto review 模型覆盖（本仓库自研的 in-tree 包）三组插件，并为 Windows 上的 Computer Use 构建官方要求的原生 helper（Windows 编译脚本）并启用官方可选 bundle `@deepseek-ai/dsh-cua-bundle`；Computer Use 本体不再由本仓库安装（见下文「Computer Use」）。Agent Teams 已内置在 web-app 组合中，旧的可选 bundle 已退役；Auto review 本体仍是随 dsh 安装提供的官方可选 bundle，由插件页开关直接管理，本 wrapper 不安装它。本 wrapper 不派生任何 preset。
 
 | 文件 | 插件 | 说明 |
 | --- | --- | --- |
 | `install.mjs` | — | 流水线入口，依次加载所有平铺 installer |
 | `browser-use.mjs` | Browser Use (Playwright MCP) | 独占浏览器提供方注册服务 + Playwright MCP 提供方 |
+| `sidechat.mjs` | Side conversations（侧栏对话） | 官方实验插件：`/side` 从当前对话最后一个已完成回合分支出侧栏对话 |
 | `cua-windows.mjs` | Computer Use（Windows） | 从子模块源码构建 `dsh-cua-windows.exe`、把 `cua-windows` 行的 `helperPath` 指过去，并启用官方 `@deepseek-ai/dsh-cua-bundle`；非 Windows 平台跳过 |
 | `auto-review-model.mjs` | Auto review 模型覆盖 | in-tree 包 `auto-review-model/` 的安装入口，把审查请求改派到配置的 provider/model |
 | `auto-review-model/` | Auto review 模型覆盖 | 零依赖 ESM Host 半（`index.js`，含 Schemastery `Config`）、`src/client/` 插件信息页卡片、构建产物 `lib/client.js`、README 与 `tests/` |
@@ -239,6 +240,36 @@ node plugins/harness/cua-windows.mjs
 - **需要桌面权限**：向启动 DSH 的应用授予屏幕录制 / 辅助功能等权限；npm 安装本身不授权。
 - **共享桌面**：取消的调用可能已投递输入，重试前必须重新查看状态。
 - macOS 无头 Node host 上光标叠加层操作可能返回 `facility_unavailable`（截图与后台输入仍可用）。
+
+## Side conversations（侧栏对话）
+
+官方实验性的客户端插件 `@deepseek-ai/dsh-client-ui-sidechat`：给输入框加 **`/side`** 命令，从当前对话最后一个已完成回合分支出子对话，并在右侧栏以 tab 打开继续对话。默认组合不含它、插件页也没有条目，所以只能由命令行或本仓库的安装流水线装上——`sidechat.mjs` 就是这一步。
+
+### 安装内容
+
+| 项 | 位置 | 说明 |
+| --- | --- | --- |
+| `@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.3` | web / desktop profile | `/side` 命令、`sidechat` 资源提供者与右侧栏 tab 类型；Host 半是惰性发现入口，不加服务、Remote 或 Session 事件 |
+
+精确 pin `0.2.3-alpha.3`，与 pinned 的 `dsh-v0.2.3-alpha.3` 运行时配套；pin 随 harness 升级流程同批改写。
+
+### 挂载
+
+包声明 `dsh.bundle.patch`：`dsh plugin add` 把它 reconcile 进 profile 的 `dsh.profile.bundles`，bundle 层在 Web 各层之后插入 `ui-sidechat` 行；`sidechat.mjs` 不传 `mount`、也不写手工 insert（重复挂载会得到 `duplicate loader entry id`）。
+
+### 使用时
+
+```powershell
+npm run install:plugins        # 或 npm run build / npm run build:desktop
+```
+
+重启后：
+
+- 输入框命令菜单出现 `/side`；命令始终被消费，输入的 `/side` 不会作为消息发给模型。
+- 子对话记录 `origin: 'side'`，左侧栏不列出；每次 `/side` 各建一个，在侧栏对话里再 `/side` 是并列的新 tab 而不是嵌套。
+- 空白会话或仍在第一个回合的会话提示没有已结束的轮次；子智能体会话提示不能创建侧栏对话。
+- 侧栏 tab 属于当前窗口；关闭 tab 后左侧栏没有重新打开的入口，但 Session 与历史仍在磁盘上。
+
 ## 使用
 
 ```powershell
@@ -266,6 +297,8 @@ npm run install:plugins        # 或 npm run build
 - **Computer Use (Cua Driver native)**：安装后即随组合挂载（无二次开关），重启后
   工具以 `cua_driver_native__<tool>` 出现；前提是支持图片输入的模型路由 + 附件
   存储，并向启动 DSH 的应用授予桌面权限。
+- **侧栏对话**：安装后即随组合挂载（无二次开关），composer 输入 `/side` 即从最后
+  一个已完成回合分支出侧栏对话；子对话在右侧栏 tab 打开，左侧栏不列出。
 
 ## 已知限制
 
@@ -282,6 +315,9 @@ npm run install:plugins        # 或 npm run build
   waterfall 的短路语义，以及 provider 在 waterfall 之后解析。升级 harness 后按
   [auto-review-model/README.md](auto-review-model/README.md#harness-升级检查清单)
   复核；改动任一约定都会让改派失效或静默退回 agent 自身模型。
+- **侧栏对话的 tab 是窗口本地的**：打开的子对话属于当前窗口保存的右侧栏布局，连接
+  同一 Host 的另一个窗口不显示；关闭 tab 后左侧栏没有重新打开的入口，Session 与历史
+  仍在磁盘上。
 
 ## 卸载
 
@@ -294,6 +330,14 @@ Auto review 模型覆盖是 in-tree 包，从 profile 卸载后 bundle 层随之
 ```powershell
 dsh plugin --profile web remove dsh-auto-review-model
 ```
+
+侧栏对话从 profile 卸载：
+
+```powershell
+dsh plugin --profile web remove @deepseek-ai/dsh-client-ui-sidechat
+```
+
+bundle 层随依赖移除；已创建的侧栏 Session 仍保存在磁盘上（左侧栏不列出）。
 
 Browser Use 从 profile 卸载：
 
@@ -325,5 +369,5 @@ dsh plugin --profile web remove @deepseek-ai/dsh-experimental-computer-use-cua-d
 - 幂等：重复执行结果一致（npm 安装由 `dsh plugin add` 去重）；profile 已按精确版本
   装好且挂载完整时，`installNpmPlugin` 直接跳过该包的安装，`npm run rebuild` /
   `DSH_PLUGIN_REBUILD=1` 可强制重装。
-- 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与 Computer Use 的 npm 包经 `installNpmPlugin` 安装，`auto-review-model` 走 `installPlugin`（in-tree 包、无 build 脚本），每个 installer 也可单独运行。Browser Use 与 Computer Use 是仅有的两个用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），各自写入两行 insert（Browser Use 提供方行带 `config`）。`auto-review-model` 声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此只对 browser-use 与 computer-use 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
-- Browser Use 与 Computer Use 的四个 npm 包都不传 `exempt`：它们的 peer 已被 0.2.3-alpha.3 的准入闸门接受，不需要版本例外（例外只用于上游尚未适配 0.2 的包，见 `plugins/README.md`）。`auto-review-model` 是 in-tree 包，没有 peer 声明，不进入准入闸门。
+- 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与侧栏对话的 npm 包经 `installNpmPlugin` 安装（Computer Use 由官方 bundle 提供，`cua-windows.mjs` 只构建 helper 并启用开关），`auto-review-model` 走 `installPlugin`（in-tree 包、无 build 脚本），每个 installer 也可单独运行。Browser Use 是唯一用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），写入两行 insert（提供方行带 `config`）。`auto-review-model` 与侧栏对话都声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此对 browser-use、cua-windows 与 sidechat 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
+- Browser Use 与侧栏对话的 npm 包都不传 `exempt`：Browser Use 的 `@deepseek-ai/dsh*` peer 被 0.2.3-alpha.3 的准入闸门接受，侧栏对话只声明 `@deepseek-ai/cordis` peer、不在闸门的 dsh 依赖判定内；例外只用于上游尚未适配 0.2 的包（见 `plugins/README.md`）。`auto-review-model` 是 in-tree 包，没有 peer 声明，不进入准入闸门。
