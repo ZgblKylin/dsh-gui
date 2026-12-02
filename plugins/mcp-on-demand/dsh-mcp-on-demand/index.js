@@ -128,7 +128,7 @@ export async function apply(ctx, rawConfig) {
    */
   const visibleTools = (serverName) => {
     const prefix = `mcp__${serverName}__`
-    return ctx.tools.definitions().filter(tool => tool.name.startsWith(prefix)).map(tool => tool.name)
+    return ctx.tools.getAll().filter(tool => tool.name.startsWith(prefix)).map(tool => tool.name)
   }
 
   /**

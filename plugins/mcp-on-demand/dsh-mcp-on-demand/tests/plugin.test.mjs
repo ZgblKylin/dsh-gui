@@ -67,7 +67,7 @@ function createHarness(options = {}) {
         entryState.delete(id)
       },
     },
-    tools: { definitions: () => toolList },
+    tools: { getAll: () => toolList },
     on: (event, handler) => {
       const list = listeners.get(event) ?? []
       list.push(handler)

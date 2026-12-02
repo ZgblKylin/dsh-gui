@@ -9,6 +9,8 @@ node_modules/
 .npm-tmp-cache/
 # Scratch: ad-hoc smoke scripts / probe bundles / throwaway cargo target dirs.
 .work/
+# Ad-hoc agent scratch files (temporary scripts, probe outputs).
+.scratch/
 # Upgrade-validation workspace: a `git worktree` of this repository plus every
 # submodule, checked out on the `staging/verify` work branch and built inside
 # `.staging/`, which is also that worktree's runtime root (DSH_HOME, toolchain,
