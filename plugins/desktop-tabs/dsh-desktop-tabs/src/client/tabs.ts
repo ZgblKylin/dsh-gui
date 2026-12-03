@@ -641,6 +641,8 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
     const tab = tabs.find((candidate) => candidate.id === id)
     if (tab === undefined || isLocalTab(tab)) return
     forgetTab(id)
+    // A closed tab drops its guest-storage snapshot; hiding or refreshing keeps it.
+    view.removeStoredState(id)
     tabs = tabs.filter((candidate) => candidate.id !== id)
     render()
     if (activeId === id) {
@@ -803,6 +805,7 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
     const openTab = tabs.find((tab) => tab.id === connection.id)
     if (openTab !== undefined) {
       forgetTab(connection.id)
+      view.removeStoredState(connection.id)
       tabs = tabs.filter((tab) => tab.id !== connection.id)
       render()
       if (activeId === connection.id) {

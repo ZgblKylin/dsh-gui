@@ -52,6 +52,7 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | client 半 | `src/client/api.ts` | 宿主 API 客户端（读写 `{ tabs, connections }`、连接状态、`up`/`down`、SSH 与 WSL 主机） |
 | client 半 | `src/client/types.ts` | client 半共享的 `DesktopTab`、`SavedConnection`、`ConnectionStatus`、`SshHost`、`WslHost` |
 | client 半 | `src/client/view.ts` | 远端视图层：按标签各自保留的 guest（切走只隐藏）、占位页、状态行、连接日志、租约与 webview 生命周期 |
+| client 半 | `src/client/guest-storage.ts` | 远端标签 `localStorage` 快照：在 guest 的 origin 内读取、写回缺失键、256 KiB 上限、scheme + host 校验与快照删除 |
 | client 半 | `src/client/window-title.ts` | 窗口标题层：激活的远程页面上报标题时接管主文档 `document.title`，切回本机/连接中/失败时恢复本机标题，接管期间被 harness 改写的本机标题会被记录并立即写回 |
 | client 半 | `src/client/webview-host.ts` | 远端 guest 的求值面（`executeJavaScript`），视图层与通知转接共用 |
 | client 半 | `src/client/notify-relay.ts` | 远端通知转接：向 guest 注入 Notification shim、取回队列并在应用文档重放 |
@@ -239,6 +240,16 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 编辑器粘贴出该图。`tests/image-menu.spec.ts` 用 Node 直跑的 fake DOM 覆盖定位、取图、复制、
 失败与关闭路径。
 
+## 远程标签的客户端存储（localStorage）
+
+桌面外壳给每个远端标签的 `<webview>` 分配**进程内**的存储分区（`deepseek-harness/apps/desktop/src/browser-guests.ts` 的 `dsh-sidebar-browser-${randomUUID()}`，不带 `persist:` 前缀），并剥掉渲染进程传入的 webview preferences 后强写该分区。分区不是插件可以从渲染进程改写的对象，所以远端页面的 `localStorage` 与应用进程同生命周期，应用重启后即消失。视图层因此自己搬运 guest 的 `localStorage`，通道与通知、剪贴板转接相同：在 guest 自己的 origin 内用 `webview.executeJavaScript` 读写。
+
+- **快照**：插件 client 半运行在稳定 origin `dsh-app://app`，把每个标签的 guest `localStorage` 快照保存在自己的 `localStorage` 中，键为 `dsh.desktop-tabs.guest-storage.v1:<tabId>`，值为 `{ origin, entries, updatedAt }`。`origin` 是快照时 guest 的完整 `location.origin`，用于诊断；恢复时只比较其中的 scheme 与 hostname，本地端口允许变化。
+- **保存**：目标文档 `did-stop-loading` 且 guest 空闲时，在 guest 内读出全部 `localStorage` 键值并写回快照；已就绪的 guest 另外每 2 s（`GUEST_STORAGE_SAVE_INTERVAL_MS`）保存一次，并在拆除 guest 之前（关闭标签、刷新、重启）做一次带 800 ms 上限（`GUEST_STORAGE_FLUSH_TIMEOUT_MS`）的冲存。单个快照上限为 256 KiB（UTF-8 序列化后的字节数），超限时不写入、保留已有快照并返回一条诊断；`executeJavaScript` 在导航中或 guest 已销毁时失败，一律静默放弃。
+- **恢复**：目标文档第一次 `dom-ready` 后，比对快照与 guest 当前 `localStorage`，只写回 guest 缺失的键（已有键保持原值），随后调用一次 `webview.reload()`，让页面脚本读到恢复后的值。写回前先在 guest 的 `sessionStorage` 写入标记 `__dshDesktopTabsGuestStorageRestored`；同一次文档生命周期里的 reload 再次触发 `dom-ready` 时看到标记即跳过，因此最多重载一次。guest 的 scheme 或 hostname 与快照不同时（换了目标）不写入，只返回诊断；只有本地端口不同时仍恢复，SSH 隧道与 WSL 转发的本地端口每次连接都会变化。
+- **删除**：关闭标签（`✕` 或菜单「断开」）或删除其连接时删除该标签的快照；切换标签、隐藏图层、刷新、重启与 dispose 都保留快照。
+- **代价**：首次恢复可能多一次页面重载；快照包含远端页面的全部 `localStorage`，其中可能有页面自己保存的 token 一类数据；周期保存意味着进程在两次保存之间被杀时最多丢失 2 s 内的写入，拆除前冲存覆盖「改完设置立刻重启」，但冲存失败或应用被强杀时仍可能丢最后一次写入；快照只按标签 id 保存，scheme 或 host 改变时旧快照不会被迁移，下一次保存会用新目标的 guest 状态覆盖它。
+
 ## 凭据
 
 本插件不读取任何凭据：不调用 `/remote-api/creds.read`，不读 `<DSH_HOME>\gui\credentials\`，
@@ -263,7 +274,8 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
   标签列表，Tauri 只读它做保留式回写，Tauri 自己的标签仍存在它自己的 `localStorage`。
 - 租约通道与 `webviewTag` 是上游内部实现，没有对外契约；desktop 升级可能改变行为。
 - 远端标签的 partition 由外壳随机生成且无 `persist:` 前缀：同一标签 id 在**同一次应用
-  进程内**重建可复用 cookie（免重复认证），但应用重启后丢失，需要重新建立连接。
+  进程内**重建可复用 cookie（免重复认证），但应用重启后丢失，需要重新建立连接；页面
+  `localStorage` 由视图层快照跨重启恢复（见「远程标签的客户端存储（localStorage）」）。
 - 指向本机 Host 的地址会被外壳拒绝（guest 白名单禁止应用自身的 authority），因此“本机”
   永远是主文档本身，不能做成 guest 标签。
 - 只出现在 `tabs` 里、没有对应 `connections` 条目的旧式 `ssh`/`wsl` 标签仍可打开并连接，但不会
@@ -424,6 +436,12 @@ WSL 主机列表来自 `wsl.exe -l -v`（`{ name, state?, version?, default? }`�
   `[--expose-internals?] --experimental-loader <loader> <cli> --profile remote-tab
   --host 127.0.0.1 --port 0 --no-open`，环境擦掉父端 `DSH_PROFILE*`/session 键并注入
   独立 `DSH_HOME` 与 provider 的目标变量。
+- **端口**：子后端用 `--port 0`，由系统分配随机回环端口，同一标签每次启动的 origin
+  都会变。页面 `localStorage` 不依赖 origin 固定：视图层用 `guest-storage.ts` 做
+  快照/恢复，按 scheme + hostname 匹配（本地端口变化仍恢复），刷新/重启前冲存，重启
+  后把 guest 缺失的键写回。cookie、IndexedDB 与 HTTP 缓存仍随 guest 的进程内分区消失，
+  跨重启不保留；要保住这三类数据需要上游把分区改成 `persist:`（不在本插件可控范围）。
+  详见「远程标签的客户端存储（localStorage）」。
 - **就绪**：stdout 同时出现 `dsh web: http://127.0.0.1:<port>/?token=…` 与
   `[remote-tab-boot] ready <deviceId> <workspacePath>` 才算成功（90 s 超时）；日志
   token 一律脱敏。bootstrap 在子进程里调用
@@ -521,4 +539,8 @@ npm run build:desktop -- --plugins-only   # 装进 <runtime-root>/.dsh/profiles/
 释放、窗口标题跟随活跃标签与恢复）、`window-title.spec.ts`（窗口标题状态机：采样、接管期间
 写回、远程切换不重采样、恢复与 dispose）、`clipboard-relay.spec.ts`、`notify-relay.spec.ts`
 与 `image-menu.spec.ts`（远端图片右键菜单：取图脚本、菜单定位与关闭、复制、失败文案、视图层
-`context-menu` 接线）。
+`context-menu` 接线）、`guest-storage.spec.ts`（远端标签 localStorage 快照：只写回缺失键、
+保存与恢复往返、256 KiB 上限与诊断、sessionStorage 标记阻止二次重载、端口变化仍恢复、
+跨 host 不迁移、周期保存与单飞写入、拆除前冲存的成功/失败/超时、按标签删除）、
+`remote-tab-supervisor.spec.ts`（远程标签子进程生命周期：就绪握手、超时、异常退出、
+token 脱敏与 `warn` 状态日志）。

@@ -424,9 +424,9 @@ export class RemoteTabSupervisor {
           + `或通过 DSH_REMOTE_TAB_RUNTIME 指定真实运行时（当前回退：${runtime.runtimeDir}）`,
         )
       }
-      if (node.warning !== undefined) this.log('warn', `[dsh-desktop-tabs] ${node.warning}`)
+      if (node.warning !== undefined) this.warn(record, node.warning)
       if (runtime?.kind === 'parent-asar') {
-        this.log('warn', '[dsh-desktop-tabs] 子后端回退到 asar 打包运行时：真实 Node 无法加载 asar 内的模块，'
+        this.warn(record, '子后端回退到 asar 打包运行时：真实 Node 无法加载 asar 内的模块，'
           + '请在宿主运行环境安装 .harness 运行时或设置 DSH_REMOTE_TAB_RUNTIME')
       }
       const childHome = remoteTabHome(this.options.dshHome, id)
@@ -625,6 +625,14 @@ export class RemoteTabSupervisor {
     record.log.push(text)
     if (record.log.length > MAX_LOG_LINES) record.log.splice(0, record.log.length - MAX_LOG_LINES)
     this.options.logger?.info(`[dsh-desktop-tabs] ${text}`)
+  }
+
+  /** Append one bounded, token-free warning line to the tab log and the host logger. */
+  private warn(record: StatusRecord, line: string): void {
+    const text = redactLogLine(line)
+    record.log.push(text)
+    if (record.log.length > MAX_LOG_LINES) record.log.splice(0, record.log.length - MAX_LOG_LINES)
+    this.options.logger?.warn(`[dsh-desktop-tabs] ${text}`)
   }
 }
 

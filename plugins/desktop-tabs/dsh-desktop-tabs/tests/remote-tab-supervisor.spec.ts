@@ -408,6 +408,21 @@ async function tick(ms = 30): Promise<void> {
   assert.ok(!JSON.stringify(status[0].log).includes('SecretChildToken123'), 'the status log never carries the launch token')
 }
 
+// ---------------------------------------------------------------- warning channel
+{
+  const harness = makeHarness('ready', {
+    childNode: { command: '/fake/node', electron: false, kind: 'host-node', warning: 'child node fallback warning' },
+  })
+  const request = requestFor('remote-warn')
+  await harness.supervisor.up(request)
+  const status = harness.supervisor.status()
+  assert.ok(
+    (status[0].log ?? []).some((line) => line.includes('child node fallback warning')),
+    'a child launch warning reaches the tab status log',
+  )
+  await harness.supervisor.down(request.id)
+}
+
 // ---------------------------------------------------------------- forget
 {
   const request = requestFor('remote-forget')

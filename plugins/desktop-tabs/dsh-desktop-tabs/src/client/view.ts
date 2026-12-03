@@ -12,6 +12,10 @@
  * lifetime of the application process (the partitions are not `persist:` — they
  * do not survive a restart).
  *
+ * Because those partitions do not survive a restart, this layer also carries each
+ * guest's `localStorage` in the application document's own storage and writes the
+ * missing keys back on the next mount (see `./guest-storage.ts`).
+ *
  * Window title: the desktop window follows the main document's title, so while a
  * remote page is shown this layer takes that title over with the page's own
  * title and restores the native title for the local tab, a connecting tab, or a
@@ -25,6 +29,14 @@
 
 import type { DesktopBrowserBridge, DesktopBrowserReservation } from './bridge.ts'
 import { installClipboardShim } from './clipboard-relay.ts'
+import {
+  GUEST_STORAGE_FLUSH_TIMEOUT_MS,
+  GUEST_STORAGE_SAVE_INTERVAL_MS,
+  removeGuestStorageSnapshot,
+  restoreGuestStorage,
+  saveGuestStorageSnapshot,
+  type GuestStorageArea,
+} from './guest-storage.ts'
 import { copyImageToClipboard, createImageContextMenu, readGuestImage } from './image-menu.ts'
 import {
   drainRemoteNotifications,
@@ -37,6 +49,7 @@ import { createWindowTitle, type WindowTitle } from './window-title.ts'
 /** The Electron tag API this layer calls. */
 interface WebviewElement extends HTMLElement {
   loadURL(url: string): Promise<void>
+  reload(): void
   isLoading(): boolean
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
   /** Current guest page title; the fallback when a title event carries none. */
@@ -100,6 +113,8 @@ export interface RemoteView {
   show(id: string, target: RemoteTarget): void
   /** Unload one tab's guest and drop its surface (the tab is being closed or refreshed). */
   unload(id: string): void
+  /** Delete one tab's saved guest storage; call only when the tab itself is deleted. */
+  removeStoredState(id: string): void
   /** Reveal the native UI; every tab's guest stays alive. */
   hide(): void
   /** Unload every guest and detach the layer. */
@@ -138,6 +153,22 @@ interface Surface {
   generation: number
   /** Drains this guest's relayed notifications; cleared with the guest. */
   timer?: number
+  /** Writes this guest's storage; present while a ready target guest lives. */
+  save?: () => Promise<void>
+  /** Periodic snapshot timer; cleared with the guest. */
+  storageTimer?: number
+  /** Tail of this surface's flush → destroy chain, so teardowns never overlap. */
+  teardown?: Promise<void>
+}
+
+/** One surface transition: the generation it owns and the teardown to wait for. */
+interface SurfaceTransition {
+  readonly surface: Surface
+  readonly generation: number
+  /** Whether the teardown finished synchronously (nothing had to be flushed). */
+  readonly immediate: boolean
+  /** Settles after the flush and destroy, or as soon as a newer transition supersedes it. */
+  readonly settled: Promise<void>
 }
 
 /**
@@ -248,6 +279,13 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     surface.timer = undefined
   }
 
+  /** Stop the periodic snapshot of a guest. */
+  const stopStorageTimer = (surface: Surface): void => {
+    if (surface.storageTimer === undefined) return
+    window.clearInterval(surface.storageTimer)
+    surface.storageTimer = undefined
+  }
+
   /** Replay a guest's relayed notifications on the app document while it lives. */
   const startNotifyPoll = (surface: Surface, generation: number): void => {
     stopNotifyPoll(surface)
@@ -270,11 +308,13 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
   const destroyGuest = (surface: Surface): void => {
     imageMenu.close()
     stopNotifyPoll(surface)
+    stopStorageTimer(surface)
     const guest = surface.guest
     const lease = surface.lease
     surface.guest = undefined
     surface.lease = undefined
     surface.title = undefined
+    surface.save = undefined
     guest?.remove()
     // Nothing but this surface's own guest may ever sit in it.
     for (const stray of surface.root.querySelectorAll('webview')) stray.remove()
@@ -282,18 +322,61 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
   }
 
   /**
-   * Start a transition on one tab's surface: drop its guest and clear its
-   * picture, then reveal the surface when it is the active tab.
+   * Save one surface's guest storage before it is destroyed.
+   *
+   * A restart destroys the guest, so the page's last writes never produce a
+   * `did-stop-loading` event; the flush captures them. It waits at most
+   * {@link GUEST_STORAGE_FLUSH_TIMEOUT_MS}: a hung guest must not hold up the
+   * teardown, and a failed write is already swallowed by the snapshot save.
+   * @param surface - the surface about to lose its guest.
+   * @returns a promise that settles at the write end or the deadline, never rejects.
+   */
+  const flushGuestStorage = (surface: Surface): Promise<void> => {
+    const save = surface.save
+    if (save === undefined) return Promise.resolve()
+    return withDeadline(save(), GUEST_STORAGE_FLUSH_TIMEOUT_MS)
+  }
+
+  /**
+   * Start a transition on one tab's surface: once any pending storage flush and
+   * earlier teardown are done, drop its guest and clear its picture, then reveal
+   * the surface when it is the active tab.
+   *
+   * The fast path stays synchronous: with no ready guest to flush there is
+   * nothing to wait for, so a placeholder replaces its guest before the caller
+   * continues. A ready guest is flushed first, and every transition on one
+   * surface waits for the previous one, so no two teardowns overlap.
    * @param keepLog - keep the surface's connection log (a failure keeps it).
    */
-  const beginTransition = (id: string, status: string, keepLog = false): Surface => {
+  const beginTransition = (id: string, status: string, keepLog = false): SurfaceTransition => {
     const surface = surfaceOf(id)
     surface.generation += 1
-    destroyGuest(surface)
-    setStatus(surface, status)
-    if (!keepLog) setLog(surface, [])
-    if (activeId === id) showActive(id)
-    return surface
+    stopStorageTimer(surface)
+    const generation = surface.generation
+    const destroy = (): void => {
+      if (generation !== surface.generation) return
+      destroyGuest(surface)
+      setStatus(surface, status)
+      if (!keepLog) setLog(surface, [])
+      if (activeId === id) showActive(id)
+    }
+    const prior = surface.teardown
+    if (prior === undefined && surface.save === undefined) {
+      destroy()
+      return { surface, generation, immediate: true, settled: Promise.resolve() }
+    }
+    const settled = (prior ?? Promise.resolve())
+      .then(async () => {
+        if (generation !== surface.generation) return
+        await flushGuestStorage(surface)
+        destroy()
+      })
+      .catch(() => { /* a failed teardown step must not block later transitions */ })
+    surface.teardown = settled
+    void settled.then(() => {
+      if (surface.teardown === settled) surface.teardown = undefined
+    })
+    return { surface, generation, immediate: false, settled }
   }
 
   /** Acquire a lease for the target and attach its guest to the surface. */
@@ -317,12 +400,95 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     webview.setAttribute('partition', reservation.partition)
     webview.setAttribute('src', `about:blank#${reservation.lease}`)
     webview.setAttribute('aria-label', target.title)
+    // The bootstrap document is the first ready document; the target document and
+    // every reload after it follow. Only the target document takes part in the
+    // guest-storage snapshot.
+    let targetRequested = false
+    let targetReady = false
+    let restoring = false
+    /** A stop event arrived while the restore was in flight; save after it settles. */
+    let pendingSave = false
+    /** The snapshot write in flight, so a later request joins it instead of overlapping. */
+    let saving: Promise<void> | undefined
+    /** Write the guest's current localStorage; a second call joins the write in flight. */
+    const writeSnapshot = (): Promise<void> => {
+      if (!targetReady || restoring) return Promise.resolve()
+      if (saving !== undefined) return saving
+      const storage = applicationStorage()
+      if (storage === undefined) return Promise.resolve()
+      saving = saveGuestStorageSnapshot({ tabId: surface.id, storage, webview })
+        .then(
+          () => undefined,
+          () => undefined,
+        )
+        .then(() => {
+          saving = undefined
+        })
+      return saving
+    }
+    /** Save on a load stop, a periodic tick, or a restore settle; defer while restoring. */
+    const requestSave = (): void => {
+      if (generation !== surface.generation || !targetReady) return
+      if (restoring) {
+        pendingSave = true
+        return
+      }
+      void writeSnapshot()
+    }
+    /** Clear the restore guard and run a save deferred by the restore. */
+    const settleRestore = (): void => {
+      restoring = false
+      if (!pendingSave) return
+      pendingSave = false
+      requestSave()
+    }
+    /**
+     * Snapshot a ready guest on an interval. A restart or close destroys the guest
+     * without a final load-stop event, so the periodic write bounds what a session
+     * can lose while the pre-teardown flush covers the common "edit, then restart"
+     * path.
+     */
+    const startStorageTimer = (): void => {
+      if (surface.storageTimer !== undefined) return
+      surface.storageTimer = window.setInterval(() => {
+        if (generation !== surface.generation) {
+          stopStorageTimer(surface)
+          return
+        }
+        requestSave()
+      }, GUEST_STORAGE_SAVE_INTERVAL_MS)
+    }
     webview.addEventListener('dom-ready', () => {
       if (generation !== surface.generation) return
-      void webview.loadURL(target.url).catch((error: unknown) => {
-        if (generation === surface.generation) setStatus(surface, `${target.title} 加载失败：${message(error)}`)
+      if (!targetRequested) {
+        targetRequested = true
+        void webview.loadURL(target.url).catch((error: unknown) => {
+          if (generation === surface.generation) setStatus(surface, `${target.title} 加载失败：${message(error)}`)
+        })
+        return
+      }
+      // The target document is ready (again, after a restore reload): write the
+      // snapshot's missing keys back. The guest's own sessionStorage marker makes
+      // the post-reload pass a no-op, so one document restores and reloads once.
+      targetReady = true
+      const storage = applicationStorage()
+      if (storage === undefined) return
+      // From here on the surface can be flushed by a teardown, and its guest is
+      // snapshotted on the periodic interval.
+      surface.save = writeSnapshot
+      startStorageTimer()
+      restoring = true
+      void restoreGuestStorage({
+        tabId: surface.id,
+        storage,
+        webview,
+        reload: () => {
+          if (generation === surface.generation) webview.reload()
+        },
       })
-    }, { once: true })
+        .then(settleRestore)
+        .catch(settleRestore)
+    })
     // The guest cannot carry a preload (the shell strips webview preferences), so
     // the notification and clipboard shims are installed from here at every ready
     // document — the guest session denies their permissions, and the page-level
@@ -340,6 +506,7 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     // loading; only a genuinely idle guest clears the status.
     webview.addEventListener('did-stop-loading', () => {
       if (generation === surface.generation && !webview.isLoading()) setStatus(surface, undefined)
+      requestSave()
     })
     webview.addEventListener('did-fail-load', (event) => {
       const failure = event as LoadFailureEvent
@@ -397,28 +564,77 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     activate(id: string): void {
       showActive(id)
     },
-    hasGuest: (id: string): boolean => surfaces.get(id)?.guest !== undefined,
+    hasGuest(id: string): boolean {
+      const surface = surfaces.get(id)
+      // A teardown that is still flushing its snapshot has already given up the
+      // guest: reporting it would make a caller skip the reconnect it needs.
+      return surface?.guest !== undefined && surface.teardown === undefined
+    },
     open(id: string, title: string): void {
-      beginTransition(id, `正在连接 ${title}…`)
+      void beginTransition(id, `正在连接 ${title}…`)
     },
     fail(id: string, text: string): void {
-      beginTransition(id, text, true)
+      void beginTransition(id, text, true)
     },
     setLog: (id: string, lines: readonly string[]): void => {
       setLog(surfaceOf(id), lines)
     },
     show(id: string, target: RemoteTarget): void {
-      const surface = beginTransition(id, `正在连接 ${target.title}…`)
-      void mount(surface, target, surface.generation)
+      const transition = beginTransition(id, `正在连接 ${target.title}…`)
+      if (transition.immediate) {
+        void mount(transition.surface, target, transition.generation)
+        return
+      }
+      void transition.settled.then(() => {
+        if (transition.generation !== transition.surface.generation) return
+        void mount(transition.surface, target, transition.generation)
+      })
     },
     unload(id: string): void {
       const surface = surfaces.get(id)
       if (surface === undefined) return
       surface.generation += 1
-      destroyGuest(surface)
-      surface.root.remove()
-      surfaces.delete(id)
-      if (activeId === id) showActive(undefined)
+      stopStorageTimer(surface)
+      const generation = surface.generation
+      const remove = (): void => {
+        if (generation !== surface.generation) return
+        destroyGuest(surface)
+        surface.root.remove()
+        surfaces.delete(id)
+        if (activeId === id) showActive(undefined)
+      }
+      const prior = surface.teardown
+      if (prior === undefined && surface.save === undefined) {
+        remove()
+        return
+      }
+      const settled = (prior ?? Promise.resolve())
+        .then(async () => {
+          if (generation !== surface.generation) return
+          await flushGuestStorage(surface)
+          remove()
+        })
+        .catch(() => { /* a failed teardown step must not block later transitions */ })
+      surface.teardown = settled
+      void settled.then(() => {
+        if (surface.teardown === settled) surface.teardown = undefined
+      })
+    },
+    removeStoredState(id: string): void {
+      const storage = applicationStorage()
+      if (storage === undefined) return
+      const remove = (): void => {
+        removeGuestStorageSnapshot({ tabId: id, storage })
+      }
+      // A closing tab's guest is flushed before it is destroyed, so the pending
+      // save would recreate the snapshot after this call. Delete it once the
+      // teardown settles.
+      const teardown = surfaces.get(id)?.teardown
+      if (teardown === undefined) {
+        remove()
+        return
+      }
+      void teardown.then(remove)
     },
     hide(): void {
       showActive(undefined)
@@ -445,6 +661,49 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
 /** @returns an error's message, or its string form. */
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * @returns the application document's own localStorage, or undefined outside a
+ * browser document or when the document denies storage access.
+ */
+function applicationStorage(): GuestStorageArea | undefined {
+  try {
+    const candidate: unknown = Reflect.get(globalThis, 'localStorage')
+    if (typeof candidate !== 'object' || candidate === null) return undefined
+    const record: Record<string, unknown> = candidate as Record<string, unknown>
+    if (
+      typeof record.getItem !== 'function' ||
+      typeof record.setItem !== 'function' ||
+      typeof record.removeItem !== 'function'
+    ) {
+      return undefined
+    }
+    return candidate as GuestStorageArea
+  } catch {
+    // A sandboxed or storage-denied document has no usable localStorage.
+    return undefined
+  }
+}
+
+/**
+ * Wait for `work` or the deadline, whichever comes first.
+ * @param work - an operation that may settle later; its rejection is swallowed.
+ * @param milliseconds - the maximum time to wait.
+ * @returns a promise that never rejects.
+ */
+function withDeadline(work: Promise<void>, milliseconds: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const timer = window.setTimeout(finish, milliseconds)
+    void work.then(finish, finish)
+  })
 }
 
 /**
