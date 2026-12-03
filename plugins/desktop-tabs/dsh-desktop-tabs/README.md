@@ -1,9 +1,11 @@
 # dsh-desktop-tabs
 
 desktop 端多 host 标签页原型：在 Windows 标题栏菜单右侧画一条标签条，每个远端标签各自
-持有一个 `dshDesktop.browser` 租约下的 `<webview>`，**切走只隐藏、不卸载**：旧标签的
-文档状态、滚动位置、连接与在页任务都保留，切回时直接露出；本机标签隐藏整个 webview 层，
-露出原生界面。每个远端标签行尾有一个 `⋯` **标签操作菜单**：**`⟳` 刷新**（卸载该标签的内容并
+持有一个视图，**切走只隐藏、不卸载**：旧标签的文档状态、滚动位置、连接与在页任务都保留，
+切回时直接露出；本机标签隐藏整个视图层，露出原生界面。视图有两种承载：桌面壳发布
+`window.dshDesktop.tabViews` 时是主进程的 `WebContentsView`（见「自建 WebContentsView
+视图层」），否则是 `dshDesktop.browser` 租约下的 `<webview>`。每个远端标签行尾有一个
+`⋯` **标签操作菜单**：**`⟳` 刷新**（卸载该标签的内容并
 重新建立连接）、**`⟲` 重启**（关闭由本应用管理的 dsh 进程后重新拉起）、**`✕` 断开**
 （关闭该标签页，只断开本地侧）。只有前台标签固定显示 `⋯` 与 `✕`，非前台标签在悬停或键盘
 聚焦时才显示这两个按钮。
@@ -52,6 +54,8 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | client 半 | `src/client/api.ts` | 宿主 API 客户端（读写 `{ tabs, connections }`、连接状态、`up`/`down`、SSH 与 WSL 主机） |
 | client 半 | `src/client/types.ts` | client 半共享的 `DesktopTab`、`SavedConnection`、`ConnectionStatus`、`SshHost`、`WslHost` |
 | client 半 | `src/client/view.ts` | 远端视图层：按标签各自保留的 guest（切走只隐藏）、占位页、状态行、连接日志、租约与 webview 生命周期 |
+| client 半 | `src/client/view-contract.ts` | 两种视图实现共享的 `RemoteView` / `RemoteTarget` 接口与层、surface、状态行、日志的 DOM 标记 |
+| client 半 | `src/client/native-view.ts` | 主进程 `WebContentsView` 视图层：占位容器、bounds 上报、前后台切换、标题与销毁；持久分区由主进程持有 |
 | client 半 | `src/client/guest-storage.ts` | 远端标签 `localStorage` 快照：在 guest 的 origin 内读取、写回缺失键、256 KiB 上限、scheme + host 校验与快照删除 |
 | client 半 | `src/client/window-title.ts` | 窗口标题层：激活的远程页面上报标题时接管主文档 `document.title`，切回本机/连接中/失败时恢复本机标题，接管期间被 harness 改写的本机标题会被记录并立即写回 |
 | client 半 | `src/client/webview-host.ts` | 远端 guest 的求值面（`executeJavaScript`），视图层与通知转接共用 |
@@ -181,6 +185,40 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 - 每次增删改后把两个列表 `PUT` 回宿主半；连接相关的操作都先落盘再发起（`up` 从配置文件读取
   连接设置）。本机标签始终保留且第一位。
 
+## 自建 WebContentsView 视图层（桌面壳）
+
+桌面壳可以在主进程为每个远端标签创建一个 `WebContentsView`，渲染页只上报地址、bounds 与
+可见性。browser 半探测 `window.dshDesktop.tabViews`（协议版本 1）：存在时由
+`src/client/native-view.ts` 驱动原生视图，不存在时维持「租约 + `<webview>`」实现
+（`src/client/view.ts`）。普通 `dsh web` 页面没有 `window.dshDesktop`，browser 半本就不
+挂载，因此不受影响。
+
+- **IPC 契约**：`dsh-tabs:create`（`{ tabId, url }` → `{ ok, error? }`）、
+  `dsh-tabs:setBounds`（`{ tabId, bounds }`，页面 CSS 像素）、`dsh-tabs:show`、
+  `dsh-tabs:hide`、`dsh-tabs:destroy`（`tabId`），以及主进程到页面的
+  `dsh-tabs:title`（`{ tabId, title }`）。preload 把它们暴露为
+  `window.dshDesktop.tabViews`，`onTitle` 返回退订函数。
+- **分区与存储**：每个标签的分区名是 `persist:dsh-tabs-<sha256(tabId)>`，cookie、
+  localStorage、IndexedDB 与 HTTP 缓存跨应用重启保留；native 路径不接
+  `guest-storage.ts` 的 localStorage 快照。销毁视图时依次 `removeChildView`、
+  `webContents.close()`、`flushStorageData()`，分区数据保留。
+- **布局**：bounds 取每个标签占位容器的 `getBoundingClientRect()`（页面 CSS 像素），主进程
+  用主窗口 `webContents.getZoomFactor()` 换算成窗口内容坐标后 `view.setBounds`。只有前台
+  标签的视图挂到窗口；后台标签的视图保留但会 `removeChildView`，文档继续运行。系统标题条
+  区域由占位容器的 `padding-top` 让出，视图不覆盖标题条。
+- **安全**：视图会话与 `browser-guests.ts:141-154` 等价：拒绝全部权限与设备权限、拒绝显示
+  媒体、禁止下载、只放行 http(s)/ws(s)、拒绝带凭据的 URL；本机 Host 限制按主窗口 URL 尽力
+  而为，主窗口加载 `dsh-app://app/` 时拿不到端口，只保留协议与凭据限制。新窗口、子框架托管
+  与登录挑战一律拒绝。
+- **标题**：主进程把视图的 `page-title-updated` 转发给页面；激活标签收到标题后复用
+  `window-title.ts` 接管窗口标题。
+- **启用方式**：主进程模块 `desktop/tabs-view/main.mjs` 由构建期补丁在
+  `createMainWindow()` 之后按 `DSH_TABS_VIEW_MODULE` 动态导入并调用
+  `installTabsViews(window)`。未设置该变量时 preload 仍暴露 `tabViews`，但 `create` 调用会
+  被拒绝，远端标签显示失败占位。
+- **未实现**：通知、剪贴板与图片右键菜单的中继，快捷键与输入路由，以及删除标签时的分区
+  清理。这些能力仍只在 `<webview>` 路径工作。
+
 ## 远端权限转接（通知 / 剪贴板）
 
 桌面外壳的租约 guest 会话拒绝一切权限（`deepseek-harness/apps/desktop/src/browser-guests.ts`
@@ -244,6 +282,8 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 
 桌面外壳给每个远端标签的 `<webview>` 分配**进程内**的存储分区（`deepseek-harness/apps/desktop/src/browser-guests.ts` 的 `dsh-sidebar-browser-${randomUUID()}`，不带 `persist:` 前缀），并剥掉渲染进程传入的 webview preferences 后强写该分区。分区不是插件可以从渲染进程改写的对象，所以远端页面的 `localStorage` 与应用进程同生命周期，应用重启后即消失。视图层因此自己搬运 guest 的 `localStorage`，通道与通知、剪贴板转接相同：在 guest 自己的 origin 内用 `webview.executeJavaScript` 读写。
 
+本节只描述 `<webview>` 路径；native 视图路径（`window.dshDesktop.tabViews`）使用 `persist:` 分区，不需要也不读取该快照。
+
 - **快照**：插件 client 半运行在稳定 origin `dsh-app://app`，把每个标签的 guest `localStorage` 快照保存在自己的 `localStorage` 中，键为 `dsh.desktop-tabs.guest-storage.v1:<tabId>`，值为 `{ origin, entries, updatedAt }`。`origin` 是快照时 guest 的完整 `location.origin`，用于诊断；恢复时只比较其中的 scheme 与 hostname，本地端口允许变化。
 - **保存**：目标文档 `did-stop-loading` 且 guest 空闲时，在 guest 内读出全部 `localStorage` 键值并写回快照；已就绪的 guest 另外每 2 s（`GUEST_STORAGE_SAVE_INTERVAL_MS`）保存一次，并在拆除 guest 之前（关闭标签、刷新、重启）做一次带 800 ms 上限（`GUEST_STORAGE_FLUSH_TIMEOUT_MS`）的冲存。单个快照上限为 256 KiB（UTF-8 序列化后的字节数），超限时不写入、保留已有快照并返回一条诊断；`executeJavaScript` 在导航中或 guest 已销毁时失败，一律静默放弃。
 - **恢复**：目标文档第一次 `dom-ready` 后，比对快照与 guest 当前 `localStorage`，只写回 guest 缺失的键（已有键保持原值），随后调用一次 `webview.reload()`，让页面脚本读到恢复后的值。写回前先在 guest 的 `sessionStorage` 写入标记 `__dshDesktopTabsGuestStorageRestored`；同一次文档生命周期里的 reload 再次触发 `dom-ready` 时看到标记即跳过，因此最多重载一次。guest 的 scheme 或 hostname 与快照不同时（换了目标）不写入，只返回诊断；只有本地端口不同时仍恢复，SSH 隧道与 WSL 转发的本地端口每次连接都会变化。
@@ -273,9 +313,15 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 - 两个外壳共享 `connections`，不共享打开标签：`desktop-tabs.json` 的 `tabs` 是 desktop 的
   标签列表，Tauri 只读它做保留式回写，Tauri 自己的标签仍存在它自己的 `localStorage`。
 - 租约通道与 `webviewTag` 是上游内部实现，没有对外契约；desktop 升级可能改变行为。
-- 远端标签的 partition 由外壳随机生成且无 `persist:` 前缀：同一标签 id 在**同一次应用
-  进程内**重建可复用 cookie（免重复认证），但应用重启后丢失，需要重新建立连接；页面
-  `localStorage` 由视图层快照跨重启恢复（见「远程标签的客户端存储（localStorage）」）。
+- `window.dshDesktop.tabViews` 存在时，远端与 `url` 标签全部走主进程视图，不再申请租约；
+  该路径不实现通知、剪贴板、图片右键菜单中继与快捷键输入路由，远端页面的这些能力只在
+  `<webview>` 路径可用。
+- 主进程视图的持久分区在删除标签时不清理，`<userData>/Partitions/dsh-tabs-<sha256(tabId)>`
+  保留到手动删除；`DSH_TABS_VIEW_MODULE` 未设置时 `create` 被拒绝，标签显示失败占位。
+- `<webview>` 路径的远端标签 partition 由外壳随机生成且无 `persist:` 前缀：同一标签 id
+  在**同一次应用进程内**重建可复用 cookie（免重复认证），但应用重启后丢失，需要重新建立
+  连接；页面 `localStorage` 由视图层快照跨重启恢复（见「远程标签的客户端存储
+  （localStorage）」）。native 路径的持久分区没有这个问题。
 - 指向本机 Host 的地址会被外壳拒绝（guest 白名单禁止应用自身的 authority），因此“本机”
   永远是主文档本身，不能做成 guest 标签。
 - 只出现在 `tabs` 里、没有对应 `connections` 条目的旧式 `ssh`/`wsl` 标签仍可打开并连接，但不会

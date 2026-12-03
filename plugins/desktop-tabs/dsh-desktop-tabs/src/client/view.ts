@@ -1,5 +1,8 @@
 /**
- * The remote-view layer: one retained leased `<webview>` per open remote tab.
+ * The leased `<webview>` remote-view layer: one retained guest per open remote
+ * tab. {@link createRemoteView} picks this implementation when the desktop shell
+ * does not publish the native tab-view bridge; `./native-view.ts` holds the
+ * main-process `WebContentsView` implementation.
  *
  * Every remote tab owns a surface in this layer. Showing a tab reveals its
  * surface while the guests of the other tabs stay attached and keep running,
@@ -28,6 +31,7 @@
  */
 
 import type { DesktopBrowserBridge, DesktopBrowserReservation } from './bridge.ts'
+import { desktopTabViews } from './bridge.ts'
 import { installClipboardShim } from './clipboard-relay.ts'
 import {
   GUEST_STORAGE_FLUSH_TIMEOUT_MS,
@@ -44,7 +48,12 @@ import {
   playRemoteNotification,
   REMOTE_NOTIFY_POLL_MS,
 } from './notify-relay.ts'
+import { createNativeRemoteView } from './native-view.ts'
+import { COVER_ATTR, LOG_ATTR, STATUS_ATTR, SURFACE_ATTR, VIEW_ATTR, type RemoteTarget, type RemoteView } from './view-contract.ts'
 import { createWindowTitle, type WindowTitle } from './window-title.ts'
+
+export { COVER_ATTR, VIEW_ATTR }
+export type { RemoteTarget, RemoteView }
 
 /** The Electron tag API this layer calls. */
 interface WebviewElement extends HTMLElement {
@@ -84,53 +93,6 @@ interface ContextMenuParams {
 interface ContextMenuEvent extends Event {
   readonly params: ContextMenuParams
 }
-
-/** One remote destination to present. */
-export interface RemoteTarget {
-  /** Storage account; the same value keeps the same cookie jar across unloads. */
-  readonly account: string
-  /** Absolute http/https URL to load. */
-  readonly url: string
-  /** Tab title, used for the accessible label and status text. */
-  readonly title: string
-}
-
-/** The layer's element plus its transitions. */
-export interface RemoteView {
-  /** The layer to append to the document. */
-  readonly element: HTMLElement
-  /** Reveal a tab's surface (its guest or placeholder); no surface yet shows an empty layer. */
-  activate(id: string): void
-  /** @returns whether the tab currently has a live guest. */
-  hasGuest(id: string): boolean
-  /** Show a tab's connecting placeholder, unloading its guest. */
-  open(id: string, title: string): void
-  /** Show a tab's failure placeholder, unloading its guest; the log stays visible. */
-  fail(id: string, text: string): void
-  /** @param lines - one tab's connection progress log, oldest first; scrolls to the newest line. */
-  setLog(id: string, lines: readonly string[]): void
-  /** Load a tab's address in a fresh guest, replacing any guest it already had. */
-  show(id: string, target: RemoteTarget): void
-  /** Unload one tab's guest and drop its surface (the tab is being closed or refreshed). */
-  unload(id: string): void
-  /** Delete one tab's saved guest storage; call only when the tab itself is deleted. */
-  removeStoredState(id: string): void
-  /** Reveal the native UI; every tab's guest stays alive. */
-  hide(): void
-  /** Unload every guest and detach the layer. */
-  dispose(): void
-}
-
-/** Marks the view layer. */
-export const VIEW_ATTR = 'data-dsh-desktop-tabs-view'
-/** Marks the `<html>` element while the layer covers the application. */
-export const COVER_ATTR = 'data-dsh-desktop-tabs-cover'
-/** Marks one tab's surface inside the layer. */
-const SURFACE_ATTR = 'data-dsh-desktop-tabs-surface'
-/** Marks a surface's status line, shown while loading or after a failure. */
-const STATUS_ATTR = 'data-dsh-desktop-tabs-status'
-/** Marks a surface's connection progress log. */
-const LOG_ATTR = 'data-dsh-desktop-tabs-log'
 
 /** `ERR_ABORTED`: emitted for the superseded bootstrap navigation, not a failure. */
 const ERR_ABORTED = -3
@@ -172,11 +134,27 @@ interface SurfaceTransition {
 }
 
 /**
- * Create the remote-view layer.
+ * Create the remote-view layer the desktop shell can serve.
+ *
+ * When the shell publishes `window.dshDesktop.tabViews`, the main process owns
+ * one `WebContentsView` per remote tab and this returns the native layer; the
+ * leased `<webview>` layer is the fallback for every shell without that bridge,
+ * so `dsh web` pages keep the existing behavior.
  * @param bridge - guest lease operations from the desktop shell.
  * @returns the layer and its transitions.
  */
 export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
+  const tabViews = desktopTabViews()
+  if (tabViews !== undefined) return createNativeRemoteView(tabViews)
+  return createWebviewRemoteView(bridge)
+}
+
+/**
+ * Create the leased `<webview>` remote-view layer.
+ * @param bridge - guest lease operations from the desktop shell.
+ * @returns the layer and its transitions.
+ */
+function createWebviewRemoteView(bridge: DesktopBrowserBridge): RemoteView {
   const element = document.createElement('div')
   element.setAttribute(VIEW_ATTR, '')
   element.hidden = true
