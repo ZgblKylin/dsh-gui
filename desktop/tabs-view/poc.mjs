@@ -11,6 +11,9 @@
  * `DSH_TABS_VIEW_QUIT_AFTER=1` 让探针在标记写完后自行退出（默认关闭，正常使用
  * 不受影响），因为分区落盘需要进程干净退出；壳的退出确认若挡下 `app.quit()`，
  * 看门狗再用 `app.exit(0)` 兜底。
+ *
+ * `DSH_TABS_VIEW_SHOW=1` 让主窗口在目标页加载完成后显示并聚焦，供实机截图取证
+ * （默认关闭，正常使用不受影响；可与 `DSH_TABS_VIEW_QUIT_AFTER` 同时设置）。
  */
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -158,6 +161,7 @@ export function installTabsViews(window) {
     const markerPath = process.env.DSH_TABS_VIEW_MARKER
     const targetOrigin = originOf(target)
     const quitAfterReport = process.env.DSH_TABS_VIEW_QUIT_AFTER === '1'
+    const showWindow = process.env.DSH_TABS_VIEW_SHOW === '1'
     const base = { tabId, partition, origin: targetOrigin, before: null, after: null,
       electron: process.versions.electron, pid: process.pid }
     // 分区会话创建后才可用；退出开关在标记落盘后调用它。
@@ -202,6 +206,14 @@ export function installTabsViews(window) {
       const top = window.isFullScreen() ? 0 : inset
       view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) })
     }
+    // 实机取证：主窗口默认隐藏，目标页加载完成后才显示并聚焦，避免露出初始空白页。
+    let revealed = false
+    const revealWindow = () => {
+      if (!showWindow || revealed || window.isDestroyed()) return
+      revealed = true
+      window.show()
+      window.focus()
+    }
 
     // 与 browser-guests.ts:120-128 一致：拒绝新窗口、子框架托管与登录挑战。
     const blockNavigation = (event, url) => {
@@ -226,6 +238,7 @@ export function installTabsViews(window) {
       layout()
       if (counted || originOf(contents.getURL()) !== targetOrigin) return
       counted = true
+      revealWindow()
       void countPersisted(contents, report)
     })
     window.once('closed', () => {
