@@ -15,6 +15,12 @@
  *
  * 与 `poc.mjs` 的关系：`poc.mjs` 保留为单视图探针；本模块复用同一套分区命名、会话
  * 安全策略与导航拦截，按标签 id 管理多个视图。
+ *
+ * 可见性：Electron 44.11.5 的 `WebContentsView` 挂载后页面停在 `visibilityState =
+ * hidden`，屏幕上只有视图背景色，重设 bounds、窗口显隐、重绘与重挂都不能让它显示。
+ * 只有 `setBackgroundThrottling(false)` 的 true→false 跳变会触发内部 `WasShown`，
+ * 因此 `showView()` 在挂载后关闭节流、`hideView()` 在摘除后恢复；代价是显示期间该
+ * 视图的后台定时器不节流，隐藏期间已恢复节流。
  */
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -28,6 +34,11 @@ const NETWORK_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:'])
 const INERT_PROTOCOLS = new Set(['about:', 'data:', 'blob:'])
 /** 标签 id 长度上限；分区名只由它的 sha256 组成。 */
 const MAX_TAB_ID_LENGTH = 256
+/**
+ * 挂载后推迟多少毫秒再做 true→false 跳变。
+ * 同一 tick 内调用只会让渲染页变成 visible，合成器不会把新视图放上屏。
+ */
+const REVEAL_DELAY_MS = 50
 /** 已安装视图的主窗口：webContents id → host。 */
 const hosts = new Map()
 /** 已配置安全策略的分区名，避免重复注册 `will-download` 监听。 */
@@ -141,6 +152,59 @@ function hostOf(event) {
 }
 
 /**
+ * 让刚挂载的视图真正上屏。
+ *
+ * 挂载后页面停在 `visibilityState = hidden` 是 Electron 44.11.5 的可见性传播缺陷，
+ * 只有 `setBackgroundThrottling` 的 true→false 跳变会调用内部 `WasShown`。跳变必须
+ * 发生在挂载后的下一帧：同一 tick 的跳变只会让渲染页变成 visible，合成器仍不会把
+ * 新视图放上屏。因此先关闭一次节流让页面可见，再延迟 {@link REVEAL_DELAY_MS} 做一次
+ * 新的 true→false 跳变。挂载前调用无效，重挂后要重新跳变；当前已是 false 时直接返回。
+ *
+ * @param {object} entry 视图条目。
+ * @param {string} reason 触发来源，写入标记文件。
+ */
+function revealView(entry, reason) {
+  if (entry.throttled === false) return
+  const contents = entry.view.webContents
+  if (contents.isDestroyed() || !entry.attached) return
+  try {
+    contents.setBackgroundThrottling(false)
+    entry.throttled = false
+    note({ event: 'reveal', tabId: entry.tabId, reason })
+  } catch (error) {
+    console.error('tabs view: setBackgroundThrottling(false) failed', error)
+    return
+  }
+  scheduleRevealCommit(entry, reason)
+}
+
+/**
+ * 在下一帧提交一次新的 true→false 跳变，让合成器真正显示挂载后的视图。
+ *
+ * 同一标签的重复提交合并为一个定时器；视图隐藏或销毁时由 `hideView` 清除。
+ *
+ * @param {object} entry 视图条目。
+ * @param {string} reason 触发来源，写入标记文件。
+ */
+function scheduleRevealCommit(entry, reason) {
+  if (entry.revealTimer !== undefined) clearTimeout(entry.revealTimer)
+  entry.revealTimer = setTimeout(() => {
+    entry.revealTimer = undefined
+    if (!entry.attached) return
+    const contents = entry.view.webContents
+    if (contents.isDestroyed()) return
+    try {
+      contents.setBackgroundThrottling(true)
+      contents.setBackgroundThrottling(false)
+      entry.throttled = false
+      note({ event: 'reveal-commit', tabId: entry.tabId, reason })
+    } catch (error) {
+      console.error('tabs view: reveal commit failed', error)
+    }
+  }, REVEAL_DELAY_MS)
+}
+
+/**
  * 把一个标签视图挂到窗口内容视图；已挂载时只重算 bounds。
  * @param {object} host 窗口 host。
  * @param {string} tabId 标签 id。
@@ -158,6 +222,7 @@ function showView(host, tabId) {
     }
   }
   applyBounds(host, entry)
+  revealView(entry, 'show')
   try {
     entry.view.webContents.focus()
   } catch (error) {
@@ -174,10 +239,23 @@ function hideView(host, tabId) {
   const entry = host.views.get(tabId)
   if (entry === undefined || !entry.attached) return
   entry.attached = false
+  if (entry.revealTimer !== undefined) {
+    clearTimeout(entry.revealTimer)
+    entry.revealTimer = undefined
+  }
   try {
     host.window.contentView.removeChildView(entry.view)
   } catch (error) {
     console.error('tabs view: removeChildView failed', error)
+  }
+  // 隐藏期间恢复节流，下次 show 再关闭，形成新的 true→false 跳变。
+  try {
+    if (!entry.view.webContents.isDestroyed()) {
+      entry.view.webContents.setBackgroundThrottling(true)
+      entry.throttled = true
+    }
+  } catch (error) {
+    console.error('tabs view: setBackgroundThrottling(true) failed', error)
   }
 }
 
@@ -264,7 +342,17 @@ async function createView(host, request) {
     partition, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, devTools: true,
   } })
   const contents = view.webContents
-  const entry = { view, session: browserSession, partition, attached: false, bounds: undefined }
+  const entry = {
+    view,
+    session: browserSession,
+    partition,
+    attached: false,
+    bounds: undefined,
+    tabId,
+    throttled: true,
+    fallbackRevealDone: false,
+    revealTimer: undefined,
+  }
   host.views.set(tabId, entry)
 
   // 与 browser-guests.ts:120-128 一致：拒绝新窗口、子框架托管与登录挑战。
@@ -279,6 +367,15 @@ async function createView(host, request) {
   })
   contents.on('will-attach-webview', (event) => { event.preventDefault() })
   contents.on('login', (event, _details, _authInfo, callback) => { event.preventDefault(); callback() })
+
+  // 兜底：页面在挂载状态下加载完成后再做一次 true→false 跳变。
+  // 每个标签只兜底一次，用标记避免 did-finish-load 在后续导航时反复切换。
+  contents.on('did-finish-load', () => {
+    if (!entry.attached || entry.fallbackRevealDone || contents.isDestroyed()) return
+    entry.fallbackRevealDone = true
+    note({ event: 'reveal-fallback', tabId })
+    scheduleRevealCommit(entry, 'did-finish-load')
+  })
 
   // 页面标题只上报给渲染页的标题层，不让子视图改写主窗口标题。
   contents.on('page-title-updated', (event, title) => {
