@@ -155,6 +155,32 @@ function runShim(): {
   check(items.length === 1 && items[0].title === 'held', 're-injection keeps the queued notification')
 })()
 
+/* ── shim: transport hook replaces the queue ────────────────── */
+
+;(async () => {
+  const { win, relay } = runShim()
+  const delivered: RemoteNotifyPayload[] = []
+  win.__dshNotifyTransport = (item: RemoteNotifyPayload): void => { delivered.push(item) }
+  // The shim reads `window` at call time; keep the fake guest installed while
+  // the notification is constructed.
+  const priorWindow = globalThis.window
+  globalThis.window = win as unknown as Window & typeof globalThis
+  try {
+    const NotificationCtor = win.Notification as unknown as new (
+      title: string,
+      options?: Record<string, unknown>,
+    ) => unknown
+    void new NotificationCtor('走传输', { body: 'B' })
+    check(delivered.length === 1, 'transport receives the payload')
+    check(delivered[0]?.title === '走传输', 'transport forwards the title')
+    check(delivered[0]?.body === 'B', 'transport forwards the body')
+    check(relay.drain().length === 0, 'the transport path does not queue')
+  } finally {
+    if (priorWindow === undefined) Reflect.deleteProperty(globalThis, 'window')
+    else globalThis.window = priorWindow
+  }
+})()
+
 /* ── app-side playback ──────────────────────────────────────── */
 
 ;(async () => {

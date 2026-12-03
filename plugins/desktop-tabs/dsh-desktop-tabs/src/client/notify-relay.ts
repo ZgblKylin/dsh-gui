@@ -44,6 +44,10 @@ export const REMOTE_NOTIFY_POLL_MS = 1000
  * `'granted'`, and constructing a notification enqueues its payload for the
  * embedder instead of creating a denied browser notification. The remaining
  * `permissions.query` calls and anything else on the page are untouched.
+ * The payload goes to `window.__dshNotifyTransport` when the embedder installed
+ * one (the main-process `WebContentsView` layer relays through the view's
+ * console stream); otherwise it is queued for `drainRemoteNotifications` (the
+ * `<webview>` layer polls the queue).
  *
  * Written as ES2017 with string concatenation only (no template literals), so the
  * source string stays independent of any bundler transformation.
@@ -52,7 +56,13 @@ export const NOTIFY_SHIM_SOURCE = `(function initNotifyRelay() {
   if (window.__dshNotifyRelay) return;
   var queue = [];
   var relay = {
-    enqueue: function (item) { queue.push(item); },
+    enqueue: function (item) {
+      try {
+        var transport = window.__dshNotifyTransport;
+        if (typeof transport === 'function') { transport(item); return; }
+      } catch (e) {}
+      queue.push(item);
+    },
     drain: function () { var out = queue.slice(); queue.length = 0; return out; },
     test: function (title) {
       relay.enqueue({ kind: 'notify', title: String(title || '【dsh-desktop-tabs】通知转接已就绪'), body: '远端页面的 Notification API 已转发到本机。' });

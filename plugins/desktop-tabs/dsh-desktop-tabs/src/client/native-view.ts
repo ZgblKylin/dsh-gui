@@ -16,11 +16,26 @@
  * detached, so switching preserves document state, scroll position, connections,
  * and in-page work.
  *
- * The relays bound to the `<webview>` element API (notifications, clipboard, the
- * image context menu) and the desktop shortcut input routing are not implemented
- * for this layer; see the plugin README for the known limits.
+ * The relays bound to the `<webview>` element API are provided here through the
+ * main-process view module's IPC channels: the notification shim runs inside the
+ * view and its payloads arrive over `dsh-tabs:notify`, image context menus arrive
+ * over `dsh-tabs:context-menu` and are drawn by the same application-document
+ * menu (`./image-menu.ts`), and the clipboard works through the origin-scoped
+ * permissions the view session grants. Desktop shortcut input is attached by the
+ * shell's `keyboard` module to each view's `webContents` (see `main.mjs`).
+ *
+ * A native child view is composited above the application document, so the
+ * application-document image menu would stay behind it. The layer detaches the
+ * covered view while the menu is open and reattaches it once the menu closes.
  */
-import type { DesktopTabViewsBridge, TabViewBounds } from './bridge.ts'
+import type {
+  DesktopTabViewsBridge,
+  TabViewBounds,
+  TabViewContextMenuEvent,
+  TabViewNotifyEvent,
+} from './bridge.ts'
+import { copyImageToClipboard, createImageContextMenu, readGuestImage } from './image-menu.ts'
+import { NOTIFY_SHIM_SOURCE, playRemoteNotification } from './notify-relay.ts'
 import {
   COVER_ATTR,
   LOG_ATTR,
@@ -71,11 +86,39 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
   let disposed = false
   /** The window-title layer: takes the document title over for the active page. */
   const windowTitle: WindowTitle = createWindowTitle()
+  /** The tab whose view the open image menu covers; undefined while no menu hides one. */
+  let menuHiddenId: string | undefined
 
   /** Follow the layer's layout so the native view tracks the placeholder. */
   const observer = typeof ResizeObserver === 'function'
     ? new ResizeObserver(() => { syncActiveBounds() })
     : undefined
+  /**
+   * The application-document image menu. The view session grants clipboard
+   * read/write only to the view's own origin, but the menu still belongs to this
+   * document: it keeps one menu implementation for both view layers, and its
+   * copy path writes through this document's clipboard surface.
+   */
+  const imageMenu = createImageContextMenu({
+    write: copyImageToClipboard,
+    onClosed: (): void => {
+      const hidden = menuHiddenId
+      menuHiddenId = undefined
+      // Hand focus back to the tab the layer is showing now (the menu's own tab
+      // may have been switched away from while it was open).
+      if (hidden !== undefined && hidden === activeId) {
+        void bridge.show(hidden)
+          .then(() => bridge.focus(hidden))
+          .catch((error: unknown) => {
+            console.warn('[dsh-desktop-tabs] native tab view reveal failed:', error)
+          })
+        return
+      }
+      if (activeId !== undefined) void bridge.focus(activeId).catch((error: unknown) => {
+        console.warn('[dsh-desktop-tabs] native tab view focus failed:', error)
+      })
+    },
+  })
 
   const setCover = (covered: boolean): void => {
     if (covered) document.documentElement.setAttribute(COVER_ATTR, '')
@@ -175,6 +218,9 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
    */
   const showActive = (id: string | undefined): void => {
     activeId = id
+    // Any switch or hide dismisses an open image menu; `activeId` is already the
+    // new tab, so its close callback returns focus to the view being shown.
+    imageMenu.close()
     for (const [key, surface] of surfaces) surface.root.hidden = key !== id
     const surface = id === undefined ? undefined : surfaces.get(id)
     if (id === undefined) {
@@ -223,6 +269,49 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
     if (event.tabId === activeId) applyTitle()
   })
 
+  // A shell that predates these channels still publishes `tabViews`; keep the
+  // layer working (without the relays) instead of failing on construction.
+  const stopNotify = typeof bridge.onNotify === 'function'
+    ? bridge.onNotify((event: TabViewNotifyEvent) => {
+      if (disposed || !surfaces.has(event.tabId)) return
+      playRemoteNotification(event.payload)
+    })
+    : (): void => {}
+
+  const stopContextMenu = typeof bridge.onContextMenu === 'function'
+    ? bridge.onContextMenu((event: TabViewContextMenuEvent) => {
+      if (disposed) return
+      const surface = surfaces.get(event.tabId)
+      if (surface === undefined || !surface.created) return
+      const params = event.params
+      if (params === undefined || params.mediaType !== 'image') return
+      const x = Number.isFinite(event.x) ? event.x : 0
+      const y = Number.isFinite(event.y) ? event.y : 0
+      const pointX = Number.isFinite(params.x) ? params.x : 0
+      const pointY = Number.isFinite(params.y) ? params.y : 0
+      const srcURL = typeof params.srcURL === 'string' ? params.srcURL : ''
+      // A child view is composited above this document, so an application menu
+      // placed over it would be invisible and unreachable; detach the view while
+      // the menu is open. `showActive` reattaches whichever tab is active next.
+      if (event.tabId === activeId) {
+        menuHiddenId = event.tabId
+        void bridge.hide(event.tabId).catch((error: unknown) => {
+          console.warn('[dsh-desktop-tabs] native tab view conceal failed:', error)
+        })
+      }
+      imageMenu.open({
+        x,
+        y,
+        // The capture script runs inside the view; same script as the `<webview>`
+        // path, reached through the main process instead of the element API.
+        image: readGuestImage(
+          { executeJavaScript: (code: string) => bridge.execute(event.tabId, code) },
+          { x: pointX, y: pointY, srcURL },
+        ),
+      })
+    })
+    : (): void => {}
+
   const onWindowResize = (): void => { syncActiveBounds() }
   window.addEventListener('resize', onWindowResize)
 
@@ -262,7 +351,7 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
       destroyView(surface)
       setStatus(surface, `正在连接 ${target.title}…`)
       setLog(surface, [])
-      void bridge.create({ tabId: id, url: target.url })
+      void bridge.create({ tabId: id, url: target.url, notifyShim: NOTIFY_SHIM_SOURCE })
         .then((result) => {
           if (disposed || generation !== surface.generation) {
             if (result.ok) void bridge.destroy(id).catch(() => { /* a superseded view is already gone */ })
@@ -312,6 +401,13 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
       } catch (error: unknown) {
         console.warn('[dsh-desktop-tabs] native tab view title unsubscribe failed:', error)
       }
+      try {
+        stopNotify()
+        stopContextMenu()
+      } catch (error: unknown) {
+        console.warn('[dsh-desktop-tabs] native tab view relay unsubscribe failed:', error)
+      }
+      imageMenu.dispose()
       for (const surface of surfaces.values()) {
         surface.generation += 1
         destroyView(surface)

@@ -55,7 +55,7 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | client 半 | `src/client/types.ts` | client 半共享的 `DesktopTab`、`SavedConnection`、`ConnectionStatus`、`SshHost`、`WslHost` |
 | client 半 | `src/client/view.ts` | 远端视图层：按标签各自保留的 guest（切走只隐藏）、占位页、状态行、连接日志、租约与 webview 生命周期 |
 | client 半 | `src/client/view-contract.ts` | 两种视图实现共享的 `RemoteView` / `RemoteTarget` 接口与层、surface、状态行、日志的 DOM 标记 |
-| client 半 | `src/client/native-view.ts` | 主进程 `WebContentsView` 视图层：占位容器、bounds 上报、前后台切换、标题与销毁；持久分区由主进程持有 |
+| client 半 | `src/client/native-view.ts` | 主进程 `WebContentsView` 视图层：占位容器、bounds 上报、前后台切换、标题与销毁；持久分区由主进程持有；订阅 `dsh-tabs:notify` / `dsh-tabs:context-menu` 复用通知重放与图片菜单，经 `dsh-tabs:execute` 在视图内取图 |
 | client 半 | `src/client/guest-storage.ts` | 远端标签 `localStorage` 快照：在 guest 的 origin 内读取、写回缺失键、256 KiB 上限、scheme + host 校验与快照删除 |
 | client 半 | `src/client/window-title.ts` | 窗口标题层：激活的远程页面上报标题时接管主文档 `document.title`，切回本机/连接中/失败时恢复本机标题，接管期间被 harness 改写的本机标题会被记录并立即写回 |
 | client 半 | `src/client/webview-host.ts` | 远端 guest 的求值面（`executeJavaScript`），视图层与通知转接共用 |
@@ -193,11 +193,14 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 （`src/client/view.ts`）。普通 `dsh web` 页面没有 `window.dshDesktop`，browser 半本就不
 挂载，因此不受影响。
 
-- **IPC 契约**：`dsh-tabs:create`（`{ tabId, url }` → `{ ok, error? }`）、
+- **IPC 契约**：`dsh-tabs:create`（`{ tabId, url, notifyShim? }` → `{ ok, error? }`）、
   `dsh-tabs:setBounds`（`{ tabId, bounds }`，页面 CSS 像素）、`dsh-tabs:show`、
-  `dsh-tabs:hide`、`dsh-tabs:destroy`（`tabId`），以及主进程到页面的
-  `dsh-tabs:title`（`{ tabId, title }`）。preload 把它们暴露为
-  `window.dshDesktop.tabViews`，`onTitle` 返回退订函数。
+  `dsh-tabs:hide`、`dsh-tabs:destroy`、`dsh-tabs:focus`（`tabId`）、
+  `dsh-tabs:execute`（`{ tabId, code }` → 脚本结果），以及主进程到页面的
+  `dsh-tabs:title`（`{ tabId, title }`）、`dsh-tabs:notify`（`{ tabId, payload }`）、
+  `dsh-tabs:context-menu`（`{ tabId, params, x, y }`）。preload 把它们暴露为
+  `window.dshDesktop.tabViews`；`onTitle` / `onNotify` / `onContextMenu` 返回退订函数，
+  且只对主框架暴露。
 - **分区与存储**：每个标签的分区名是 `persist:dsh-tabs-<sha256(tabId)>`，cookie、
   localStorage、IndexedDB 与 HTTP 缓存跨应用重启保留；native 路径不接
   `guest-storage.ts` 的 localStorage 快照。本地隧道端口由连接 id 稳定推导（见
@@ -208,18 +211,58 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   用主窗口 `webContents.getZoomFactor()` 换算成窗口内容坐标后 `view.setBounds`。只有前台
   标签的视图挂到窗口；后台标签的视图保留但会 `removeChildView`，文档继续运行。系统标题条
   区域由占位容器的 `padding-top` 让出，视图不覆盖标题条。
-- **安全**：视图会话与 `browser-guests.ts:141-154` 等价：拒绝全部权限与设备权限、拒绝显示
-  媒体、禁止下载、只放行 http(s)/ws(s)、拒绝带凭据的 URL；本机 Host 限制按主窗口 URL 尽力
-  而为，主窗口加载 `dsh-app://app/` 时拿不到端口，只保留协议与凭据限制。新窗口、子框架托管
-  与登录挑战一律拒绝。
+- **安全**：视图会话以 `browser-guests.ts:141-154` 为基线：拒绝权限与设备权限、拒绝显示
+  媒体、禁止下载、只放行 http(s)/ws(s)、拒绝带凭据的 URL。唯一例外是剪贴板：
+  `clipboard-sanitized-write` 与 `clipboard-read` 只对**该标签自己的加载 origin** 放行，
+  视图导航到其他 origin 后立即失效，其余权限（含 `notifications`）仍全部拒绝。本机 Host
+  限制按主窗口 URL 尽力而为，主窗口加载 `dsh-app://app/` 时拿不到端口，只保留协议与凭据
+  限制。新窗口、子框架托管与登录挑战一律拒绝。
 - **标题**：主进程把视图的 `page-title-updated` 转发给页面；激活标签收到标题后复用
   `window-title.ts` 接管窗口标题。
 - **启用方式**：主进程模块 `desktop/tabs-view/main.mjs` 由构建期补丁在
   `createMainWindow()` 之后按 `DSH_TABS_VIEW_MODULE` 动态导入并调用
-  `installTabsViews(window)`。未设置该变量时 preload 仍暴露 `tabViews`，但 `create` 调用会
-  被拒绝，远端标签显示失败占位。
-- **未实现**：通知、剪贴板与图片右键菜单的中继，快捷键与输入路由，以及删除标签时的分区
-  清理。这些能力仍只在 `<webview>` 路径工作。
+  `installTabsViews(window, shortcuts)`：第二个参数是主进程 `keyboard` 模块的输入适配器
+  （见下节「native 视图的转接与输入路由」）。未设置该变量时 preload 仍暴露 `tabViews`，
+  但 `create` 调用会被拒绝，远端标签显示失败占位。
+- **未实现**：删除标签时的分区清理。
+
+## native 视图的转接与输入路由
+
+`window.dshDesktop.tabViews` 路径没有 `<webview>` 元素可挂 `context-menu` 监听、注入
+页面脚本或调用 `executeJavaScript`，所以四类能力的主进程侧都在
+`desktop/tabs-view/main.mjs`，client 侧在 `src/client/native-view.ts`：
+
+- **通知**：`create` 请求带上 `notify-relay.ts` 的 `NOTIFY_SHIM_SOURCE`；主进程在每个
+  `dom-ready` 先注入 `window.__dshNotifyTransport`，再注入 shim。shim 的权限面与
+  `<webview>` 路径相同（`Notification.permission` 与 `requestPermission()` 都报
+  `granted`），但构造通知时改走 transport：一行带 `__DSH_TABS_NOTIFY__:` 标记的
+  `console.log`。主进程监听视图的 `console-message`，校验并重建载荷（标题 ≤ 512 字符，
+  正文 ≤ 4 KiB，单条 JSON ≤ 8 KiB）后经 `dsh-tabs:notify` 送给渲染页；渲染页复用
+  `playRemoteNotification`，用应用文档自身的 `Notification` 产生真实系统通知，点击聚焦
+  应用窗口。视图会话仍拒绝 `notifications`，shim 报出的授权状态是仿真值。
+- **剪贴板**：视图分区只放开 `clipboard-sanitized-write` 与 `clipboard-read`，且请求
+  origin 必须等于该标签的加载 origin；所有其他权限、设备权限与下载照旧拒绝，导航到别的
+  origin 后授权立即失效。因此远端页面的 `navigator.clipboard.writeText/readText`、代码框
+  的复制/粘贴按钮与 `document.execCommand('copy')` 不经过 shim，直接按原代码工作。与
+  `<webview>` 路径相比：写路径一致（该路径靠 `execCommand('copy')` 回退），本路径**多**
+  放开了 `clipboard-read`，这是验收要求读回剪贴板的唯一能力扩展；授权按 origin 收窄则比
+  `<webview>` 路径（shim 对 guest 任意文档都生效）更严。
+- **图片右键菜单**：主进程监听视图的 `context-menu`，只转发 `mediaType === 'image'`；
+  点击点按主窗口 `getZoomFactor()` 从视图 CSS 像素换算回渲染页 CSS 像素，经
+  `dsh-tabs:context-menu`（`{ tabId, params, x, y }`）送给渲染页。渲染页用同一个
+  `createImageContextMenu` 画菜单；点「复制图片」时经 `dsh-tabs:execute` 在视图里执行
+  `image-menu.ts` 的既有取图脚本（与 `<webview>.executeJavaScript` 等价），由应用文档
+  写剪贴板。子视图合成在应用文档之上，菜单若压在视图下面会被挡住，因此菜单打开时先
+  `dsh-tabs:hide` 卸下被覆盖的视图，关闭时重新 `dsh-tabs:show` 并经 `dsh-tabs:focus`
+  把焦点交还当前标签的视图。
+- **桌面快捷键输入路由**：构建期补丁给 `keyboard.ts` 增加
+  `attachNativeGuest(window, guest, name)`，内部仍走 `attachInput`：在视图的
+  `before-input-event` 上按现有绑定集合匹配，命中应用级快捷键时 `preventDefault()` 并以
+  `kind: 'keyboard'` 转给渲染页的 `installNativeKeyboard`；未命中的按键原样进入远端页面。
+  视图创建时安装、销毁时调用返回的 disposer；`main.ts` 把 `shortcuts` 对象作为
+  `installTabsViews` 的第二个参数传入。没有为 native 视图另造绑定表或第二套按键语义。
+  限制：转发按主框架上下文分发，命令看到的 `target` 是应用文档当前焦点而非远端页内元素；
+  固定键（如 `Esc`）不进入 `attachInput` 的绑定集合，仍由远端页面自己处理。
 
 ## 远端权限转接（通知 / 剪贴板）
 
@@ -316,8 +359,18 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
   标签列表，Tauri 只读它做保留式回写，Tauri 自己的标签仍存在它自己的 `localStorage`。
 - 租约通道与 `webviewTag` 是上游内部实现，没有对外契约；desktop 升级可能改变行为。
 - `window.dshDesktop.tabViews` 存在时，远端与 `url` 标签全部走主进程视图，不再申请租约；
-  该路径不实现通知、剪贴板、图片右键菜单中继与快捷键输入路由，远端页面的这些能力只在
-  `<webview>` 路径可用。
+  两类视图的中继与输入路由都可用（见「native 视图的转接与输入路由」），实现载体不同：
+  `<webview>` 路径靠页面层 shim 与元素事件，native 路径靠主进程 IPC 与视图会话权限。
+- native 路径的剪贴板读权限比 `<webview>` 路径宽：视图加载 origin 上的页面可以用
+  `navigator.clipboard.readText()` 读系统剪贴板（`<webview>` 路径只能写）。授权按 origin
+  收窄，页面导航到其他 origin 后失效；这是验收要求读回剪贴板的唯一能力扩展。
+- native 路径的通知 shim 与 `<webview>` 路径一样最早在 `dom-ready` 生效：页面在首个文档的
+  早期脚本里就构造通知、或缓存了 `Notification` 引用时仍会走旧分支。shim 报出的 `granted`
+  是仿真授权状态，没有经过真实权限询问。
+- native 路径的快捷键转发以主框架上下文分发：命中应用级快捷键时执行的是应用文档里的命令，
+  命令看到的 `target` 是应用文档当前焦点，不是远端页内的元素；固定键（如 `Esc`）不在
+  `attachInput` 的绑定集合里，仍由远端页面处理。远端页面自己注册的页内快捷键（如
+  `Ctrl+F`）不受影响，因为未命中的应用按键会原样进入视图。
 - 主进程视图的持久分区在删除标签时不清理，`<userData>/Partitions/dsh-tabs-<sha256(tabId)>`
   保留到手动删除；`DSH_TABS_VIEW_MODULE` 未设置时 `create` 被拒绝，标签显示失败占位。
 - `<webview>` 路径的远端标签 partition 由外壳随机生成且无 `persist:` 前缀：同一标签 id
@@ -350,12 +403,13 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 - 本机视图只隐藏 webview 层，不切换宿主 `main` 面板的 key（避免卸载宿主 conversation 面板）。
 - 标签条只在 Windows 标题栏（`data-windows-menu` 存在）下出现；macOS/Linux 的 desktop
   外壳不渲染。
-- 远端 guest 不带 `data-sidebar-browser-frame` 标记，因此桌面外壳的快捷键转发不会作用到
-  远端 guest（普通键盘输入仍由焦点决定）。
-- 通知/剪贴板转接是页面层改写：shim 最早在 `dom-ready` 生效，早期就读走并缓存
-  `Notification.permission`、或把 `navigator.clipboard.writeText` 引用固化到模块闭包里的
-  页面仍会走旧分支；通知 shim 报出的 `granted` 是伪造的授权状态，没有经过真实权限询问。
-  远端页面结构或调用方式改变时需要同步 shim。
+- `<webview>` 路径的远端 guest 不带 `data-sidebar-browser-frame` 标记，因此桌面外壳按
+  DOM 元素校验的快捷键转发不会作用到它（普通键盘输入仍由焦点决定）；native 视图改由
+  主进程 `before-input-event` 复用同一套绑定转发，见「native 视图的转接与输入路由」。
+- `<webview>` 路径的通知/剪贴板转接是页面层改写：shim 最早在 `dom-ready` 生效，早期就读走
+  并缓存 `Notification.permission`、或把 `navigator.clipboard.writeText` 引用固化到模块
+  闭包里的页面仍会走旧分支；通知 shim 报出的 `granted` 是伪造的授权状态，没有经过真实权限
+  询问。远端页面结构或调用方式改变时需要同步 shim。
 - 远端通知按 guest 转接：所有**打开着**的远端标签的 guest 都在运行，各自的通知队列按 1 s
   轮询取出并在应用文档重放，因此后台标签完成任务也会出现系统通知；关闭标签后它的通知引擎
   随 guest 一并卸载。
@@ -365,6 +419,8 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
   标签名；空/纯空白标题按本机标题处理。后台标签的标题更新只会被记录，等它再次激活才应用。
 - 远端右键菜单只处理 `mediaType === 'image'`：图片以外的右键（文本、链接、可编辑控件）仍没有
   应用菜单（Electron 不给 guest 默认菜单），维持桌面外壳的现状。
+- native 路径的图片菜单打开期间会卸下被覆盖的视图（子视图在应用文档之上，否则菜单不可见也
+  点不到），远端页面短暂不可见；关闭菜单重新挂载时走既有的延迟 reveal，可能有短暂空帧。
 - 「复制图片」是 canvas 重编码得到的 PNG 位图：动图只取当前帧，EXIF/色彩配置等原始格式信息
   丢失（透明通道保留），超大图还受 Chromium 的 canvas 尺寸上限约束。
 - 取图依赖 guest 页面的 image 元素：命中 `elementFromPoint` 或 `document.images` 的

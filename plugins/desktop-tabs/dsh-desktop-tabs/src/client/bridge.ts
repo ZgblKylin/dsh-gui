@@ -59,13 +59,53 @@ export interface TabViewTitleEvent {
   readonly title: string
 }
 
+/** One relayed native-view notification, in the shape `playRemoteNotification` accepts. */
+export interface TabViewNotifyPayload {
+  readonly kind: 'notify'
+  readonly title: string
+  readonly body?: string
+  readonly icon?: string
+  readonly tag?: string
+  readonly requireInteraction?: boolean
+  readonly silent?: boolean
+  readonly data?: unknown
+}
+
+/** A notification relayed from one native tab view. */
+export interface TabViewNotifyEvent {
+  readonly tabId: string
+  readonly payload: TabViewNotifyPayload
+}
+
+/** The context-menu fields the image menu reads from a native tab view. */
+export interface TabViewContextMenuParams {
+  /** Click point relative to the view viewport, in view CSS pixels. */
+  readonly x: number
+  /** Click point relative to the view viewport, in view CSS pixels. */
+  readonly y: number
+  /** Electron's media classification; only `'image'` is reported. */
+  readonly mediaType?: string
+  /** The image source Electron reported for the clicked point. */
+  readonly srcURL?: string
+}
+
+/** An image context-menu request relayed from one native tab view. */
+export interface TabViewContextMenuEvent {
+  readonly tabId: string
+  readonly params: TabViewContextMenuParams
+  /** Click point in this document's viewport CSS pixels, for placing the menu. */
+  readonly x: number
+  readonly y: number
+}
+
 /** Main-process tab view operations published by the desktop shell. */
 export interface DesktopTabViewsBridge {
   /**
    * Create a persistent view for one tab and load its address.
-   * @param request - tab id and absolute http/https URL.
+   * @param request - tab id, absolute http/https URL, and the notification shim to
+   *   inject into the view at every ready document.
    */
-  create(request: { readonly tabId: string; readonly url: string }): Promise<TabViewCreateResult>
+  create(request: { readonly tabId: string; readonly url: string; readonly notifyShim?: string }): Promise<TabViewCreateResult>
   /**
    * Move a tab's view; bounds are page CSS pixels, converted by the shell.
    * @param request - tab id and its surface rectangle.
@@ -77,12 +117,36 @@ export interface DesktopTabViewsBridge {
   hide(tabId: string): Promise<void>
   /** Destroy one tab's view and flush its partition storage. */
   destroy(tabId: string): Promise<void>
+  /** Hand keyboard focus back to one attached tab view. */
+  focus(tabId: string): Promise<void>
+  /**
+   * Evaluate `code` in one tab view's main world.
+   *
+   * The native-view counterpart of `<webview>.executeJavaScript`; the image menu
+   * uses it to run the existing capture script inside the view.
+   * @param tabId - view to evaluate in.
+   * @param code - self-contained script.
+   * @returns the script's completion value.
+   */
+  execute(tabId: string, code: string): Promise<unknown>
   /**
    * Subscribe to page-title reports from the main process.
    * @param listener - called with each tab's reported title.
    * @returns a disposer that stops the subscription.
    */
   onTitle(listener: (event: TabViewTitleEvent) => void): () => void
+  /**
+   * Subscribe to notifications relayed from native tab views.
+   * @param listener - called with each relayed payload.
+   * @returns a disposer that stops the subscription.
+   */
+  onNotify(listener: (event: TabViewNotifyEvent) => void): () => void
+  /**
+   * Subscribe to image context-menu requests from native tab views.
+   * @param listener - called with each request.
+   * @returns a disposer that stops the subscription.
+   */
+  onContextMenu(listener: (event: TabViewContextMenuEvent) => void): () => void
 }
 
 /**

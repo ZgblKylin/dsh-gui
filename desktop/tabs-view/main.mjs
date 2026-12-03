@@ -10,8 +10,33 @@
  * 渲染页上报页面 CSS 像素的 bounds，主进程按页面缩放系数换算成窗口内容坐标后
  * `view.setBounds`。
  *
+ * 中继边界：视图是主进程的对象，渲染页只能经 `dsh-tabs:*` IPC 触碰它，因此四类中继与
+ * 桌面快捷键输入路由都在本模块提供主进程侧的一半，另一半留在插件的 client 层或壳的
+ * `keyboard` 模块：
+ *
+ * - 通知：渲染页在 `create` 里带上 `NOTIFY_SHIM_SOURCE`，本模块在每个 `dom-ready` 把它
+ *   和 `window.__dshNotifyTransport` 一起注入视图；shim 经 `console.log` 打出本模块约定
+ *   的标记，本模块解析后经 `dsh-tabs:notify` 交给渲染页用应用自身的 `Notification` 重放。
+ *   页面权限仍拒绝 `notifications`，shim 报出的授权状态是仿真值（与 `<webview>` 路径同源）。
+ * - 剪贴板：本模块在每个标签分区上只放开 `clipboard-read` 与 `clipboard-sanitized-write`
+ *   两个权限，且仅当请求方 origin 等于该视图的加载 origin；其余权限、设备权限与下载照旧
+ *   拒绝。放进视图页面的其他 origin 拿不到剪贴板。这比 `<webview>` 路径多出读权限（验收
+ *   要求 `readText`），写权限与 `execCommand('copy')` 路径一致。
+ * - 图片右键菜单：本模块监听视图的 `context-menu`，只转发 `mediaType === 'image'` 的事件；
+ *   点击点按主窗口缩放系数换算回渲染页 CSS 像素，渲染页用 `dsh-tabs:execute` 在视图里执行
+ *   既有的取图脚本并由应用文档写剪贴板。
+ * - 桌面快捷键：主进程的 `keyboard` 模块为每个视图调用 `attachNativeGuest`，在
+ *   `before-input-event` 上复用同一套绑定匹配：应用级快捷键被拦截并转给渲染页，其余按键
+ *   照常进入远端页面。视图销毁时调用返回的 disposer。
+ *
+ * `dsh-tabs:execute` 是本模块新增的唯一执行面：它由插件的取图脚本使用，语义等价于
+ * `<webview>` 元素对 embedder 暴露的 `executeJavaScript`（仅对主框架发送者开放，脚本长度
+ * 有上限）。除此之外渲染页不能直接操作视图的 `webContents`。
+ *
  * `DSH_TABS_VIEW_LOG` 非空时，关键事件追加为 JSON Lines 标记文件，供验证取证；正常
- * 运行不设置该变量。所有失败都只写控制台与标记文件，不向调用方抛出，避免拖垮主进程。
+ * 运行不设置该变量。视图生命周期与 `open`/`setBounds`/`show`/`hide`/`destroy`/`focus`
+ * 的失败只写控制台与标记文件，不向调用方抛出，避免拖垮主进程；只有
+ * `dsh-tabs:execute` 把异常原样抛回发起求值的渲染页（调用方需要知道脚本失败）。
  *
  * 与 `poc.mjs` 的关系：`poc.mjs` 保留为单视图探针；本模块复用同一套分区命名、会话
  * 安全策略与导航拦截，按标签 id 管理多个视图。
@@ -34,6 +59,16 @@ const NETWORK_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:'])
 const INERT_PROTOCOLS = new Set(['about:', 'data:', 'blob:'])
 /** 标签 id 长度上限；分区名只由它的 sha256 组成。 */
 const MAX_TAB_ID_LENGTH = 256
+/** 通知中继标记；shim 用它把一条通知写进视图的 console 流。 */
+const NOTIFY_MARKER = '__DSH_TABS_NOTIFY__:'
+/** 单条通知 JSON 的上限，超出即丢弃，避免页面把超大对象送进系统通知。 */
+const MAX_NOTIFY_BYTES = 8 * 1024
+/** 注入脚本（通知 shim）的上限；正常值约 4 KiB。 */
+const MAX_RELAY_SCRIPT_LENGTH = 64 * 1024
+/** `dsh-tabs:execute` 单次脚本上限；取图脚本约 4 KiB。 */
+const MAX_EXECUTE_LENGTH = 256 * 1024
+/** 只放开给视图加载 origin 的剪贴板权限。 */
+const CLIPBOARD_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write'])
 /**
  * 挂载后推迟多少毫秒再做 true→false 跳变。
  * 同一 tick 内调用只会让渲染页变成 visible，合成器不会把新视图放上屏。
@@ -43,6 +78,8 @@ const REVEAL_DELAY_MS = 50
 const hosts = new Map()
 /** 已配置安全策略的分区名，避免重复注册 `will-download` 监听。 */
 const configuredPartitions = new Set()
+/** 持久分区当前允许使用剪贴板的 origin；由 `createView` 写入、`destroyView` 删除。 */
+const clipboardOrigins = new Map()
 /** IPC handler 只注册一次。 */
 let handlersInstalled = false
 
@@ -86,12 +123,31 @@ function allowNavigation(value, host) {
 /**
  * 与 `browser-guests.ts:141-154` 等价的会话策略：拒绝全部权限与设备权限、拒绝
  * 显示媒体、禁止下载、只放行 http(s)/ws(s) 且禁止带凭据的 URL 与本机 Host。
+ *
+ * 唯一的例外是每个标签分区自己的加载 origin 上的剪贴板读/写：远端 dsh 的代码块复制
+ * 走 `navigator.clipboard.writeText`，粘贴按钮走 `readText`，而会话默认拒绝一切权限。
+ * 授权按 origin 判定而不是按分区无条件放行，视图一旦导航到别的 origin 就失去剪贴板；
+ * 其余权限（含 `notifications`，通知靠页面层 shim 转接）仍全部拒绝。
  * @param {Electron.Session} browserSession 标签分区会话。
  * @param {() => URL | undefined} currentHost 延迟读取本机 Host。
+ * @param {string} partition 该会话的分区名，用于查当前允许的剪贴板 origin。
  */
-function installSessionPolicy(browserSession, currentHost) {
-  browserSession.setPermissionRequestHandler((_contents, _permission, callback) => { callback(false) })
-  browserSession.setPermissionCheckHandler(() => false)
+function installSessionPolicy(browserSession, currentHost, partition) {
+  /** @returns 请求 origin 是否等于该分区视图当前的加载 origin。 */
+  const clipboardOriginAllowed = (requestingUrl) => {
+    const allowed = clipboardOrigins.get(partition)
+    return allowed !== undefined && originOf(requestingUrl) === allowed
+  }
+  browserSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+    const requestingUrl = details !== null && typeof details === 'object' && typeof details.requestingUrl === 'string'
+      ? details.requestingUrl
+      : ''
+    callback(CLIPBOARD_PERMISSIONS.has(permission) && clipboardOriginAllowed(requestingUrl))
+  })
+  browserSession.setPermissionCheckHandler((_contents, permission, requestingOrigin) => {
+    const allowed = clipboardOrigins.get(partition)
+    return CLIPBOARD_PERMISSIONS.has(permission) && allowed !== undefined && requestingOrigin === allowed
+  })
   browserSession.setDevicePermissionHandler(() => false)
   browserSession.setDisplayMediaRequestHandler((_request, callback) => { callback({}) })
   browserSession.on('will-download', (event) => { event.preventDefault() })
@@ -292,6 +348,15 @@ function destroyView(host, tabId) {
   if (entry === undefined) return
   host.views.delete(tabId)
   hideView(host, tabId)
+  if (typeof entry.detachInput === 'function') {
+    try {
+      entry.detachInput()
+    } catch (error) {
+      console.error('tabs view: keyboard detach failed', error)
+    }
+    entry.detachInput = undefined
+  }
+  clipboardOrigins.delete(entry.partition)
   try {
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close()
   } catch (error) {
@@ -306,9 +371,81 @@ function destroyView(host, tabId) {
 }
 
 /**
+ * 通知 shim 的传输钩子。
+ *
+ * 插件注入的 `NOTIFY_SHIM_SOURCE` 只认得 `window.__dshNotifyTransport(item)`：钩子存在时
+ * 一条通知经固定的 console 标记送出，不存在时退回页面内队列（`<webview>` 路径的用法）。
+ * 本模块注入钩子后监听视图的 `console-message`，把标记行解析成载荷再转给渲染页。
+ * @returns {string} 在 shim 之前注入的脚本。
+ */
+function notifyTransportSource() {
+  return `(function installDshTabsNotifyTransport() {
+  try {
+    window.__dshNotifyTransport = function (item) {
+      try { console.log(${JSON.stringify(NOTIFY_MARKER)} + JSON.stringify(item)); } catch (error) {}
+    };
+  } catch (error) {}
+}())`
+}
+
+/**
+ * 解析一条 console 标记行里的通知载荷。
+ *
+ * 载荷来自远端页面，按字段重建并限制长度，不把任意对象透传给渲染页的
+ * `playRemoteNotification`。
+ * @param {string} message 视图 console 的完整文本。
+ * @returns {{ kind: 'notify', title: string, body?: string, icon?: string, tag?: string, requireInteraction?: boolean, silent?: boolean, data?: unknown } | null}
+ */
+function parseNotifyMessage(message) {
+  if (typeof message !== 'string' || !message.startsWith(NOTIFY_MARKER)) return null
+  const encoded = message.slice(NOTIFY_MARKER.length)
+  if (encoded.length === 0 || encoded.length > MAX_NOTIFY_BYTES) return null
+  let parsed
+  try {
+    parsed = JSON.parse(encoded)
+  } catch {
+    return null
+  }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return null
+  if (typeof parsed.title !== 'string' || parsed.title.trim() === '') return null
+  /**
+   * @param {unknown} value 候选文本。
+   * @param {number} limit 最大长度。
+   * @returns {string | undefined} 合法文本。
+   */
+  const text = (value, limit) => (typeof value === 'string' && value !== '' && value.length <= limit ? value : undefined)
+  /** @type {Record<string, unknown>} */
+  const payload = { kind: 'notify', title: parsed.title.slice(0, 512) }
+  const body = text(parsed.body, 4096)
+  const icon = text(parsed.icon, 8192)
+  const tag = text(parsed.tag, 512)
+  if (body !== undefined) payload.body = body
+  if (icon !== undefined) payload.icon = icon
+  if (tag !== undefined) payload.tag = tag
+  if (parsed.requireInteraction === true) payload.requireInteraction = true
+  if (parsed.silent === true) payload.silent = true
+  if (parsed.data !== undefined && parsed.data !== null) payload.data = parsed.data
+  return payload
+}
+
+/**
+ * 转发视图图片右键菜单所需的参数。
+ * @param {Electron.ContextMenuParams} params Electron 的右键参数。
+ * @returns {{ x: number, y: number, mediaType: 'image', srcURL: string }} 去掉无关字段的参数。
+ */
+function imageMenuParams(params) {
+  return {
+    x: Number.isFinite(params.x) ? params.x : 0,
+    y: Number.isFinite(params.y) ? params.y : 0,
+    mediaType: 'image',
+    srcURL: typeof params.srcURL === 'string' ? params.srcURL : '',
+  }
+}
+
+/**
  * 为一个标签创建视图并加载 URL；已有视图先销毁（刷新语义）。
  * @param {object} host 窗口 host。
- * @param {{ tabId: string, url: string }} request 创建请求。
+ * @param {{ tabId: string, url: string, notifyShim?: string }} request 创建请求。
  * @returns {Promise<{ ok: boolean, error?: string }>} 结果。
  */
 async function createView(host, request) {
@@ -328,14 +465,19 @@ async function createView(host, request) {
     return { ok: false, error: 'url credentials are not allowed' }
   }
   if (host.window.isDestroyed()) return { ok: false, error: 'owner window is destroyed' }
+  const notifyShim = typeof request?.notifyShim === 'string'
+    && request.notifyShim.length > 0 && request.notifyShim.length <= MAX_RELAY_SCRIPT_LENGTH
+    ? request.notifyShim
+    : ''
 
   destroyView(host, tabId)
 
   const partition = partitionOf(tabId)
+  clipboardOrigins.set(partition, parsed.origin)
   const browserSession = session.fromPartition(partition)
   if (!configuredPartitions.has(partition)) {
     configuredPartitions.add(partition)
-    installSessionPolicy(browserSession, () => applicationHost(host.window))
+    installSessionPolicy(browserSession, () => applicationHost(host.window), partition)
   }
 
   const view = new WebContentsView({ webPreferences: {
@@ -352,6 +494,8 @@ async function createView(host, request) {
     throttled: true,
     fallbackRevealDone: false,
     revealTimer: undefined,
+    notifyShim,
+    detachInput: undefined,
   }
   host.views.set(tabId, entry)
 
@@ -367,6 +511,54 @@ async function createView(host, request) {
   })
   contents.on('will-attach-webview', (event) => { event.preventDefault() })
   contents.on('login', (event, _details, _authInfo, callback) => { event.preventDefault(); callback() })
+
+  // 桌面快捷键：复用主进程 keyboard 模块 attachInput 的绑定匹配与转发语义。
+  // 返回值是幂等 disposer；输入适配器缺失（旧壳）时视图仍可正常加载与输入。
+  if (host.input !== undefined && typeof host.input.attachNativeGuest === 'function') {
+    try {
+      const detach = host.input.attachNativeGuest(host.window, contents, tabId)
+      entry.detachInput = typeof detach === 'function' ? detach : undefined
+      note({ event: 'input-attached', tabId })
+    } catch (error) {
+      note({ event: 'input-attach-failed', tabId, error: message(error) })
+      console.error('tabs view: keyboard attach failed', error)
+    }
+  }
+
+  // 通知：shim 在每个就绪文档里重新安装；传输钩子把通知写进 console 流，
+  // 由下面的 console-message 监听解析后转给渲染页。
+  contents.on('dom-ready', () => {
+    if (contents.isDestroyed() || entry.notifyShim === '') return
+    void contents.executeJavaScript(`${notifyTransportSource()}\n;${entry.notifyShim}`, false)
+      .catch((error) => {
+        note({ event: 'notify-shim-failed', tabId, error: message(error) })
+      })
+  })
+  contents.on('console-message', (details) => {
+    const payload = parseNotifyMessage(details?.message)
+    if (payload === null) return
+    if (host.owner.isDestroyed()) return
+    note({ event: 'notify', tabId, title: payload.title })
+    host.owner.send(`${CHANNEL}notify`, { tabId, payload })
+  })
+
+  // 图片右键：只转发图片；坐标换算回渲染页 CSS 像素（bounds 与 zoom 的逆变换），
+  // 渲染页按同一坐标系摆放自绘菜单。取图由渲染页经 `dsh-tabs:execute` 在视图里执行。
+  contents.on('context-menu', (_event, params) => {
+    if (params === null || typeof params !== 'object' || params.mediaType !== 'image') return
+    if (entry.bounds === undefined || host.owner.isDestroyed()) return
+    const zoom = host.owner.getZoomFactor()
+    const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+    const x = entry.bounds.x + (Number.isFinite(params.x) ? params.x : 0) / scale
+    const y = entry.bounds.y + (Number.isFinite(params.y) ? params.y : 0) / scale
+    note({ event: 'context-menu', tabId, x: Math.round(x), y: Math.round(y) })
+    host.owner.send(`${CHANNEL}context-menu`, {
+      tabId,
+      params: imageMenuParams(params),
+      x: Math.round(x),
+      y: Math.round(y),
+    })
+  })
 
   // 兜底：页面在挂载状态下加载完成后再做一次 true→false 跳变。
   // 每个标签只兜底一次，用标记避免 did-finish-load 在后续导航时反复切换。
@@ -484,12 +676,52 @@ function handleViewAction(event, tabId, action) {
   }
 }
 
+/**
+ * 在视图页面里执行一段脚本，供渲染页的取图脚本使用。
+ *
+ * 语义等价于 `<webview>` 元素对 embedder 暴露的 `executeJavaScript`：只接受主框架的
+ * 调用，tabId 必须是本窗口自己的视图，脚本长度有上限。异常原样抛回渲染页。
+ * @param {Electron.IpcMainInvokeEvent} event IPC 事件。
+ * @param {{ tabId?: unknown, code?: unknown }} request 入参。
+ * @returns {Promise<unknown>} 脚本结果。
+ */
+async function handleExecute(event, request) {
+  const host = hostOf(event)
+  if (request === null || typeof request !== 'object') throw new Error('dsh-tabs: invalid execute request')
+  const tabId = typeof request.tabId === 'string' ? request.tabId : ''
+  const code = typeof request.code === 'string' ? request.code : ''
+  if (tabId === '' || code === '' || code.length > MAX_EXECUTE_LENGTH) throw new Error('dsh-tabs: invalid execute request')
+  const entry = host.views.get(tabId)
+  if (entry === undefined || entry.view.webContents.isDestroyed()) throw new Error('dsh-tabs: no such tab view')
+  note({ event: 'execute', tabId, bytes: code.length })
+  return await entry.view.webContents.executeJavaScript(code, false)
+}
+
+/**
+ * 把焦点交还一个已挂载的标签视图；菜单关闭后用它恢复页面输入。
+ * @param {Electron.IpcMainInvokeEvent} event IPC 事件。
+ * @param {unknown} tabId 入参。
+ */
+function handleFocus(event, tabId) {
+  try {
+    const host = hostOf(event)
+    if (typeof tabId !== 'string' || tabId === '') return
+    const entry = host.views.get(tabId)
+    if (entry === undefined || !entry.attached || entry.view.webContents.isDestroyed()) return
+    entry.view.webContents.focus()
+  } catch (error) {
+    console.error('tabs view: focus handler failed', error)
+  }
+}
+
 /** 注册 IPC handler；整个进程只注册一次。 */
 function ensureHandlers() {
   if (handlersInstalled) return
   handlersInstalled = true
   ipcMain.handle(`${CHANNEL}create`, handleCreate)
   ipcMain.handle(`${CHANNEL}setBounds`, handleSetBounds)
+  ipcMain.handle(`${CHANNEL}execute`, handleExecute)
+  ipcMain.handle(`${CHANNEL}focus`, (event, tabId) => { handleFocus(event, tabId) })
   ipcMain.handle(`${CHANNEL}show`, (event, tabId) => { handleViewAction(event, tabId, 'show') })
   ipcMain.handle(`${CHANNEL}hide`, (event, tabId) => { handleViewAction(event, tabId, 'hide') })
   ipcMain.handle(`${CHANNEL}destroy`, (event, tabId) => { handleViewAction(event, tabId, 'destroy') })
@@ -513,15 +745,17 @@ function disposeHost(host) {
  * 主窗口关闭或它的 webContents 销毁时销毁全部视图；重复安装同一个窗口为空操作。
  * 所有失败只记录，不向调用方抛出。
  * @param {Electron.BrowserWindow} window 已创建的主窗口。
+ * @param {{ attachNativeGuest?: (window: Electron.BrowserWindow, contents: Electron.WebContents, name: string) => () => void }} [input]
+ *   主进程 keyboard 模块的输入适配器；缺省时视图不转发应用级快捷键。
  * @returns {void}
  */
-export function installTabsViews(window) {
+export function installTabsViews(window, input) {
   try {
     if (window === undefined || window === null || window.isDestroyed()) return
     const owner = window.webContents
     if (owner === undefined || owner.isDestroyed()) return
     if (hosts.has(owner.id)) return
-    const host = { window, owner, views: new Map(), disposed: false }
+    const host = { window, owner, views: new Map(), disposed: false, input }
     hosts.set(owner.id, host)
     ensureHandlers()
     const dispose = () => { disposeHost(host) }
