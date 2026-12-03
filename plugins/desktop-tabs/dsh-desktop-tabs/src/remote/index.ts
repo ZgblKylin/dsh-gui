@@ -112,6 +112,15 @@ export {
   wslPortFreeScript,
 } from './wsl.ts'
 export { isLoopbackPortFree } from './ports.ts'
+export {
+  STABLE_PORT_ATTEMPTS,
+  STABLE_PORT_MAX,
+  STABLE_PORT_MIN,
+  chooseLocalTunnelPort,
+  fnv1a32,
+  stablePortCandidates,
+} from './port.ts'
+export type { LocalPortChoice, LocalPortOptions } from './port.ts'
 export { errorExcerpt, redactToken, stripAnsi } from './text.ts'
 export { MAX_PORT_ATTEMPTS, MAX_PORT_SCAN } from './session.ts'
 

@@ -3,9 +3,11 @@
  * package (`../lib/index.js`). They cover the tmux session-ensure scripts (the
  * MISSING/ALIVE states and the restart command), the launch-token file helpers,
  * remote port discovery (the pane command and the launch log), the liveness
- * verdict, and — at the script level — that `down` no longer carries any remote
- * stop/kill machinery. The tail of the file covers the WSL host route's
- * registration and posture, using a fake web server so no `wsl.exe` is started.
+ * verdict, the stable local tunnel-port derivation (candidates, an occupied
+ * candidate moving forward, the OS fallback), and — at the script level — that
+ * `down` no longer carries any remote stop/kill machinery. The tail of the file
+ * covers the WSL host route's registration and posture, using a fake web server
+ * so no `wsl.exe` is started.
  *
  * Usage (from the package directory): node tests/remote.test.mjs
  */
@@ -311,5 +313,54 @@ assert.ok(
   !/["']--terminate["']/u.test(built) && !/["']--shutdown["']/u.test(built),
   'no WSL-internal termination flag is ever passed to wsl.exe',
 )
+
+// ---------------------------------------------------------------- stable tunnel ports
+// Chromium 按 origin 隔离 localStorage，SSH 标签的 origin 由本地隧道端口决定。端口必须
+// 是连接 id 的纯函数，且被占用时只顺延候选；这里用假 probe/fallback 覆盖三条路径，
+// 不占用真实端口。
+const candidates = mod.stablePortCandidates('ssh-WSL')
+assert.equal(candidates.length, mod.STABLE_PORT_ATTEMPTS, 'one candidate per attempt')
+assert.equal(candidates[0], 46284, 'the first candidate is the FNV-1a derived port for ssh-WSL')
+assert.deepEqual(candidates.slice(1, 3), [46285, 46286], 'an occupied candidate walks to the next port')
+for (const port of candidates) {
+  assert.ok(port >= mod.STABLE_PORT_MIN && port <= mod.STABLE_PORT_MAX, 'every candidate stays inside the stable range')
+}
+assert.deepEqual(mod.stablePortCandidates('ssh-WSL'), candidates, 'derivation is a pure function of the id')
+assert.notEqual(mod.stablePortCandidates('ssh-peer')[0], candidates[0], 'different tabs start at different ports')
+assert.equal(mod.fnv1a32('ssh-WSL'), 3522556278, 'FNV-1a is pinned to the 32-bit reference value')
+assert.deepEqual(mod.stablePortCandidates('ssh-WSL', 0), [], 'zero attempts yields no candidate')
+const rangeSize = mod.STABLE_PORT_MAX - mod.STABLE_PORT_MIN + 1
+const wrapped = mod.stablePortCandidates('ssh-WSL', rangeSize)
+assert.equal(new Set(wrapped).size, rangeSize, 'the candidate walk covers the whole range once')
+assert.ok(wrapped.includes(mod.STABLE_PORT_MIN) && wrapped.includes(mod.STABLE_PORT_MAX), 'the candidate walk wraps at both ends')
+
+const probed = []
+const nextFree = await mod.chooseLocalTunnelPort('ssh-WSL', {
+  probe: async (port) => {
+    probed.push(port)
+    return port !== candidates[0]
+  },
+  fallback: async () => {
+    throw new Error('the fallback must not run while a candidate is free')
+  },
+})
+assert.deepEqual(probed, candidates.slice(0, 2), 'a taken candidate advances exactly one step')
+assert.deepEqual(nextFree, { port: candidates[1], stable: true }, 'the next free candidate is used')
+
+const exhausted = []
+let fallbackCalls = 0
+const fallback = await mod.chooseLocalTunnelPort('ssh-WSL', {
+  probe: async (port) => {
+    exhausted.push(port)
+    return false
+  },
+  fallback: async () => {
+    fallbackCalls += 1
+    return 51234
+  },
+})
+assert.deepEqual(exhausted, candidates, 'every candidate is probed once before giving up')
+assert.deepEqual(fallback, { port: 51234, stable: false }, 'an exhausted candidate set falls back to the OS port')
+assert.equal(fallbackCalls, 1, 'the fallback source is asked exactly once')
 
 console.log(`remote tests passed (${built.length} built bytes)`)

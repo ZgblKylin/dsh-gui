@@ -200,8 +200,10 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   `window.dshDesktop.tabViews`，`onTitle` 返回退订函数。
 - **分区与存储**：每个标签的分区名是 `persist:dsh-tabs-<sha256(tabId)>`，cookie、
   localStorage、IndexedDB 与 HTTP 缓存跨应用重启保留；native 路径不接
-  `guest-storage.ts` 的 localStorage 快照。销毁视图时依次 `removeChildView`、
-  `webContents.close()`、`flushStorageData()`，分区数据保留。
+  `guest-storage.ts` 的 localStorage 快照。本地隧道端口由连接 id 稳定推导（见
+  「远程连接生命周期（tmux 长期存活）」），SSH 标签的 `http://127.0.0.1:<端口>`
+  origin 跨重启不变，持久分区里的 localStorage 才能在重启后直接读到。销毁视图时依次
+  `removeChildView`、`webContents.close()`、`flushStorageData()`，分区数据保留。
 - **布局**：bounds 取每个标签占位容器的 `getBoundingClientRect()`（页面 CSS 像素），主进程
   用主窗口 `webContents.getZoomFactor()` 换算成窗口内容坐标后 `view.setBounds`。只有前台
   标签的视图挂到窗口；后台标签的视图保留但会 `removeChildView`，文档继续运行。系统标题条
@@ -286,7 +288,7 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 
 - **快照**：插件 client 半运行在稳定 origin `dsh-app://app`，把每个标签的 guest `localStorage` 快照保存在自己的 `localStorage` 中，键为 `dsh.desktop-tabs.guest-storage.v1:<tabId>`，值为 `{ origin, entries, updatedAt }`。`origin` 是快照时 guest 的完整 `location.origin`，用于诊断；恢复时只比较其中的 scheme 与 hostname，本地端口允许变化。
 - **保存**：目标文档 `did-stop-loading` 且 guest 空闲时，在 guest 内读出全部 `localStorage` 键值并写回快照；已就绪的 guest 另外每 2 s（`GUEST_STORAGE_SAVE_INTERVAL_MS`）保存一次，并在拆除 guest 之前（关闭标签、刷新、重启）做一次带 800 ms 上限（`GUEST_STORAGE_FLUSH_TIMEOUT_MS`）的冲存。单个快照上限为 256 KiB（UTF-8 序列化后的字节数），超限时不写入、保留已有快照并返回一条诊断；`executeJavaScript` 在导航中或 guest 已销毁时失败，一律静默放弃。
-- **恢复**：目标文档第一次 `dom-ready` 后，比对快照与 guest 当前 `localStorage`，只写回 guest 缺失的键（已有键保持原值），随后调用一次 `webview.reload()`，让页面脚本读到恢复后的值。写回前先在 guest 的 `sessionStorage` 写入标记 `__dshDesktopTabsGuestStorageRestored`；同一次文档生命周期里的 reload 再次触发 `dom-ready` 时看到标记即跳过，因此最多重载一次。guest 的 scheme 或 hostname 与快照不同时（换了目标）不写入，只返回诊断；只有本地端口不同时仍恢复，SSH 隧道与 WSL 转发的本地端口每次连接都会变化。
+- **恢复**：目标文档第一次 `dom-ready` 后，比对快照与 guest 当前 `localStorage`，只写回 guest 缺失的键（已有键保持原值），随后调用一次 `webview.reload()`，让页面脚本读到恢复后的值。写回前先在 guest 的 `sessionStorage` 写入标记 `__dshDesktopTabsGuestStorageRestored`；同一次文档生命周期里的 reload 再次触发 `dom-ready` 时看到标记即跳过，因此最多重载一次。guest 的 scheme 或 hostname 与快照不同时（换了目标）不写入，只返回诊断；只有本地端口不同时仍恢复——WSL 转发的本地端口可能随端口扫描变化，SSH 隧道端口已按连接 id 稳定（见「远程连接生命周期（tmux 长期存活）」）。
 - **删除**：关闭标签（`✕` 或菜单「断开」）或删除其连接时删除该标签的快照；切换标签、隐藏图层、刷新、重启与 dispose 都保留快照。
 - **代价**：首次恢复可能多一次页面重载；快照包含远端页面的全部 `localStorage`，其中可能有页面自己保存的 token 一类数据；周期保存意味着进程在两次保存之间被杀时最多丢失 2 s 内的写入，拆除前冲存覆盖「改完设置立刻重启」，但冲存失败或应用被强杀时仍可能丢最后一次写入；快照只按标签 id 保存，scheme 或 host 改变时旧快照不会被迁移，下一次保存会用新目标的 guest 状态覆盖它。
 
@@ -389,7 +391,15 @@ ALIVE 时直接复用、不重启。存活判定读远端磁盘 token 文件（t
 
 任何「判定已死 → 重启」都先证明 SSH 传输可达（先跑到远端命令），断网或隧道断开不会误杀正在
 运行的后端；失败路径只清理本次创建的隧道与本尝试新建的 tmux 会话，复用已有存活会话时失败不
-清会话。进程就绪后探测空闲本地端口，经 `ssh -L` 转发，等隧道健康检查通过后上报 `up`。
+清会话。进程就绪后按连接 id 选择本地隧道端口，经 `ssh -L` 转发，等隧道健康检查通过后
+上报 `up`。
+
+本地隧道端口由连接 id 推导：FNV-1a 32 位哈希落进 **41000–47000**（避开常见开发端口与
+Windows 49152+ 临时段），从该端口起最多探测 8 个候选，被占用则向上顺延；8 个候选全被
+占用才回退到系统临时端口，并在该标签连接日志里记一条 warn。稳定端口是 SSH 标签 origin
+稳定的前提：页面 `localStorage` 按 origin 隔离，持久分区里的数据只有 origin 不变时才能
+在重启后读到。每次分配都会写一行「本地隧道端口：<port>（由连接 id 推导）」，验收脚本
+据此取证。
 
 关闭标签（`down`）与退出应用（`dispose`）**只断开本地前端**：终止本机的隧道与 ssh 子进程、
 把该连接移出活动表，**不发任何远端停止命令**。远端 dsh 与其承载的任务在 tmux 会话里继续
@@ -577,7 +587,7 @@ npm run build:desktop -- --plugins-only   # 装进 <runtime-root>/.dsh/profiles/
 包内直接构建：`pnpm install && pnpm run build`（产出 `lib/index.js` 与 `lib/client.js`）。
 
 行为测试直接以 Node 运行 `tests/` 下的脚本（`pnpm run test` 依次执行）：`remote.test.mjs`
-（host 半的会话脚本、重启顺序与路由）、`wsl.test.mjs`（WSL 传输层：输出解码、发行版列表解析、端口探测
+（host 半的会话脚本、重启顺序与路由、本地隧道端口的推导/顺延/回退）、`wsl.test.mjs`（WSL 传输层：输出解码、发行版列表解析、端口探测
 脚本、启动失败分类、错误码诊断、脚本通道清洗）、`panel.spec.ts`（双壳共用控件：`+` 面板三组、
 连接方式前缀、WSL 主机行、搜索筛选与折叠、行内编辑/删除、配置面板账号字段与 draft、预设与
 确认取消、失败文案在面板内可见）、`tab-menu.spec.ts`（标签操作菜单：三项与图标、禁用项、选中/关闭、

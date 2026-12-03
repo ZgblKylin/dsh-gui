@@ -74,7 +74,8 @@ import {
   type RemoteTarget,
 } from './commands.ts'
 import { readConfiguredRemoteTabs } from './config.ts'
-import { findFreeLocalPort, isLoopbackPortFree } from './ports.ts'
+import { chooseLocalTunnelPort } from './port.ts'
+import { isLoopbackPortFree } from './ports.ts'
 import { mergeTargetRows } from './rows.ts'
 import { openTunnel, runSsh, terminate, SshCommandError, type TunnelHandle } from './ssh.ts'
 import { errorExcerpt, redactToken, stripAnsi } from './text.ts'
@@ -378,7 +379,15 @@ export class RemoteConnectionManager implements RemoteConnections {
       round += 1
       const remotePort = await this.discoverRemotePort(id, target)
       this.note(id, `已采集远端端口 ${remotePort}`)
-      const localPort = await findFreeLocalPort()
+      // A port derived from the connection id keeps the origin — and the
+      // partition's localStorage — stable across restarts.
+      const choice = await chooseLocalTunnelPort(id)
+      const localPort = choice.port
+      if (choice.stable) {
+        this.note(id, `本地隧道端口：${localPort}（由连接 id 推导）`)
+      } else {
+        this.note(id, `本地隧道端口：${localPort}（由连接 id 推导的候选均被占用，改用系统临时端口，重启后 origin 可能变化）`, 'warn')
+      }
       attempt.tunnel = await this.track(id, openTunnel({
         host: channel.host,
         ...(channel.user === undefined ? {} : { user: channel.user }),
