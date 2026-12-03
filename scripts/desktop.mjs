@@ -204,6 +204,30 @@ const SOURCE_PATCHES = [
       },
     ],
   },
+  {
+    file: 'apps/desktop/src/main.ts',
+    replacements: [
+      {
+        before: "import { fileURLToPath } from 'node:url'",
+        after: "import { fileURLToPath, pathToFileURL } from 'node:url'",
+      },
+      {
+        before: '    mainWindow = window',
+        after: [
+          '    mainWindow = window',
+          '',
+          '    // PoC: load the self-hosted tab view module when configured (see desktop/tabs-view/poc.mjs).',
+          '    const tabsViewModule = process.env.DSH_TABS_VIEW_MODULE',
+          '    if (tabsViewModule !== undefined) {',
+          "      const tabsViewSpecifier = tabsViewModule.startsWith('file:') ? tabsViewModule : pathToFileURL(tabsViewModule).href",
+          '      void import(tabsViewSpecifier)',
+          '        .then((module: { installTabsViews?: (window: BrowserWindow) => void }) => module.installTabsViews?.(window))',
+          "        .catch((error: unknown) => { console.error('tabs view bootstrap failed', error) })",
+          '    }',
+        ].join('\n'),
+      },
+    ],
+  },
 ]
 
 function step(name, fn) {
