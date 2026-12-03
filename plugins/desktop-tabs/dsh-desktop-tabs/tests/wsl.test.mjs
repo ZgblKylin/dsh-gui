@@ -193,6 +193,12 @@ assert.ok(override.includes('npm run harness -- --host 127.0.0.1'), 'a configure
 assert.ok(!override.includes('kill-session'), 'a MISSING-branch start must not kill an existing session')
 assert.ok(override.includes('"$HOME/.dsh-gui-remote.log"'), 'the shared log path is unchanged')
 assert.ok(override.includes('"$HOME/.dsh-gui-remote.token"'), 'the shared token path is unchanged')
+// 启动脚本先删旧日志再建会话，pane 里再删一次：交互式登录 shell 初始化期间
+// `> $log` 尚未执行，采集端口会读到上一轮残留的 `dsh web:` 行。
+const rmAt = override.indexOf('rm -f')
+const createAt = override.indexOf('tmux new-session')
+assert.ok(rmAt !== -1 && createAt !== -1 && rmAt < createAt, 'the stale log is gone before the session is created')
+assert.ok(override.includes('rm -f') && override.includes('{ node -v'), 'the pane clears the log again right before the launch block')
 
 // The logged command must name the port the scan selected, not the descriptor's
 // first candidate (the startup log used to claim 3080 while dsh ran on 3081).

@@ -45,6 +45,7 @@ assert.equal(mod.parseSessionState(''), 'MISSING')
 // MISSING 分支不 kill（并发首连互不杀会话），重启/STALE 分支才先 kill。
 const startMissing = mod.startSessionScript(target, false)
 assert.ok(!startMissing.includes('kill-session'), 'a MISSING-branch start must not kill an existing session')
+assert.ok(startMissing.includes(`if tmux has-session -t ${mod.TMUX_SESSION}`), 'a MISSING-branch start refuses once a concurrent attempt created the session')
 assert.ok(startMissing.includes('tmux new-session -d -s dsh-gui'), 'a MISSING-branch start still creates the session')
 
 const start = mod.startSessionScript(target, true)
@@ -54,6 +55,18 @@ assert.ok(start.includes('tmux new-session -d -s dsh-gui'), 'restart path create
 assert.ok(start.includes('bash -l -i -c'), 'the pane runs as an interactive login bash')
 assert.ok(start.includes('--host 127.0.0.1') && start.includes('--port 0'), 'the launch carries the loopback bind and the configured port')
 assert.ok(!start.includes('nohup'), 'tmux detaches the pane, no nohup is needed')
+
+// 旧日志里的 `dsh web:` 行必须在新会话建立前消失：pane 是交互式登录 shell，rc 初始化期间
+// `> $log` 尚未执行，采集端口会读到上一轮的端口并给死端口开隧道（旧后端已 kill 时必现）。
+for (const [label, script] of [['MISSING', startMissing], ['restart', start]]) {
+  const rm = script.indexOf('rm -f')
+  const create = script.indexOf('tmux new-session')
+  assert.ok(rm !== -1 && rm < create, `${label} start clears the shared log/token before creating the session`)
+}
+const kill = mod.killSessionScript()
+assert.ok(kill.includes(`tmux kill-session -t ${mod.TMUX_SESSION}`), 'kill stops the shared session')
+assert.ok(!kill.includes('rm -f'), 'kill leaves the shared files to the next start, so a failed launch keeps its log')
+assert.ok(start.includes('rm -f') && start.includes('{ node -v'), 'the pane clears the log itself before the redirected launch block')
 
 const configured = { ...target, workdir: '/src/myapp', startCommand: 'npm run harness' }
 const startConfigured = mod.startSessionScript(configured, true)

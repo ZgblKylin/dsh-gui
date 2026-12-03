@@ -9,7 +9,7 @@
  *
  * `sessionStateScript` reads whether the session is ALIVE, STALE, or MISSING;
  * `startSessionScript` restarts it with the configured command and clears the
- * stale token; `waitForLaunchUrlScript` waits for the launch URL in the session
+ * stale token and log; `waitForLaunchUrlScript` waits for the launch URL in the session
  * log; `paneStartCommandScript` reads the port the pane was started with; and
  * the token helpers read, validate, and persist the launch token.
  *
@@ -215,12 +215,14 @@ export function parseSessionState(stdout: string): TmuxSessionState {
 
 /**
  * Remote command (re)creating the `dsh-gui` tmux session with the configured
- * launch, and clearing the stale persisted token so a previous boot's token can
- * never masquerade as this one's. `cleanExisting` only applies to a session that
- * is known dead (STALE, or a restart after a failed liveness check): the MISSING
- * branch must not kill, so two first connects to one host cannot tear down each
- * other's freshly created session — a racing `new-session` simply fails, and the
- * caller reuses the session the other attempt created.
+ * launch, and clearing the stale persisted token and session log before the
+ * pane starts so `waitForLaunchUrlScript` never reads a previous boot's URL
+ * while the new pane's interactive login shell is still initialising.
+ * `cleanExisting` only applies to a session that is known dead (STALE, or a
+ * restart after a failed liveness check): the MISSING branch refuses to touch
+ * the shared files or kill an existing session, so two first connects to one
+ * host cannot tear down each other's freshly created session — a racing call
+ * exits non-zero and the caller reuses the session the other attempt created.
  * @param target - resolved remote values.
  * @param cleanExisting - kill any existing session before creating the new one.
  * @param port - port to request from the backend; defaults to the target's port.
@@ -230,8 +232,12 @@ export function parseSessionState(stdout: string): TmuxSessionState {
  */
 export function startSessionScript(target: RemoteTarget, cleanExisting: boolean, port: number = target.port): string {
   const lines: string[] = []
-  if (cleanExisting) lines.push(`tmux kill-session -t ${TMUX_SESSION} 2>/dev/null || true`)
-  lines.push(`rm -f ${homePathWord(REMOTE_TOKEN_FILE)}`)
+  if (cleanExisting) {
+    lines.push(`tmux kill-session -t ${TMUX_SESSION} 2>/dev/null || true`)
+  } else {
+    lines.push(`if tmux has-session -t ${TMUX_SESSION} 2>/dev/null; then exit 1; fi`)
+  }
+  lines.push(`rm -f ${homePathWord(REMOTE_TOKEN_FILE)} ${homePathWord(REMOTE_LOG)}`)
   lines.push(`tmux new-session -d -s ${TMUX_SESSION} ${quotePosix(`bash -l -i -c ${quotePosix(paneCommand(target, port))}`)}`)
   return lines.join('\n')
 }
@@ -456,12 +462,14 @@ function cwdWord(target: RemoteTarget): string {
 /**
  * The command one tmux pane runs, redirected to the shared session log. The
  * pane runs as an interactive login bash so the user's full environment (an
- * nvm-managed node/npm behind `~/.bashrc`, say) is present; the first line
- * records the Node the launch used.
+ * nvm-managed node/npm behind `~/.bashrc`, say) is present; the stale log is
+ * cleared inside the pane before the redirected launch block starts, and the
+ * first line records the Node the launch used.
  */
 function paneCommand(target: RemoteTarget, port: number): string {
   const cwd = cwdWord(target)
-  return `{ node -v; cd ${cwd} || { printf '${CD_FAILED_MARKER}%s\\n' ${cwd} >&2; exit 6; }; ${launchCommand(target, port)}; } > ${homePathWord(REMOTE_LOG)} 2>&1`
+  const log = homePathWord(REMOTE_LOG)
+  return `rm -f ${log}; { node -v; cd ${cwd} || { printf '${CD_FAILED_MARKER}%s\\n' ${cwd} >&2; exit 6; }; ${launchCommand(target, port)}; } > ${log} 2>&1`
 }
 
 /** The launch: a user command as given, or the built-in one with `DSH_HOME`. */
