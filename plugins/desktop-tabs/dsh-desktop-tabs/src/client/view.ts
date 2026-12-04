@@ -38,6 +38,7 @@ import {
   type GuestStorageArea,
 } from './guest-storage.ts'
 import { copyImageToClipboard, createImageContextMenu, readGuestImage } from './image-menu.ts'
+import { createTextContextMenu, type TextMenuAction, type TextMenuEditFlags } from './text-menu.ts'
 import {
   drainRemoteNotifications,
   installNotifyShim,
@@ -54,6 +55,14 @@ interface WebviewElement extends HTMLElement {
   executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>
   /** Current guest page title; the fallback when a title event carries none. */
   getTitle?(): string
+  /** Editing commands Electron exposes for the guest's focused frame. */
+  focus(): void
+  undo?(): void
+  redo?(): void
+  cut?(): void
+  copy?(): void
+  paste?(): void
+  selectAll?(): void
 }
 
 /** A main-frame navigation failure event. */
@@ -78,6 +87,12 @@ interface ContextMenuParams {
   readonly mediaType?: string
   /** The image source when `mediaType` is `'image'`. */
   readonly srcURL?: string
+  /** Whether the context is editable (`input`, `textarea`, `contenteditable`). */
+  readonly isEditable?: boolean
+  /** Selected text at the click, including xterm's hidden textarea selection. */
+  readonly selectionText?: string
+  /** Editing capabilities reported by the guest renderer. */
+  readonly editFlags?: TextMenuEditFlags
 }
 
 /** A guest `context-menu` event (Electron delivers its params on `params`). */
@@ -197,6 +212,24 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
       if (activeId !== undefined) surfaces.get(activeId)?.guest?.focus()
     },
   })
+  /** The guest whose text menu is open; also the target of its edit commands. */
+  let textMenuGuest: WebviewElement | undefined
+  /**
+   * The application-document menu for editable and selected guest content. The
+   * guest has no main-process context menu, so the menu and the editing command
+   * both run from this document (see text-menu.ts).
+   */
+  const textMenu = createTextContextMenu({
+    perform: (action: TextMenuAction): void => {
+      const guest = textMenuGuest
+      if (guest === undefined) return
+      guest.focus()
+      guest[action]?.()
+    },
+    onClosed: (): void => {
+      if (activeId !== undefined) surfaces.get(activeId)?.guest?.focus()
+    },
+  })
 
   const setCover = (covered: boolean): void => {
     if (covered) document.documentElement.setAttribute(COVER_ATTR, '')
@@ -234,6 +267,7 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     // layer is about to show (or to nothing for the local tab).
     activeId = id
     imageMenu.close()
+    textMenu.close()
     for (const [key, surface] of surfaces) surface.root.hidden = key !== id
     // The window title follows the active remote page. A tab that has not
     // reported a title yet (connecting, failed, or the local tab) shows the
@@ -307,6 +341,7 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
   /** Remove a surface's guest, release its lease, and stop relaying its notifications. */
   const destroyGuest = (surface: Surface): void => {
     imageMenu.close()
+    textMenu.close()
     stopNotifyPoll(surface)
     stopStorageTimer(surface)
     const guest = surface.guest
@@ -527,26 +562,40 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
       surface.title = title
       if (surface.id === activeId) windowTitle.showRemote(title)
     })
-    // Electron shows no default menu for a guest, so a preview image (or an
-    // editable field) gets none. Images are handled here: the capture runs in the
-    // guest and the menu — which also performs the clipboard write — is drawn in
-    // this document, because the guest session denies the clipboard permission
-    // (see image-menu.ts). A superseded guest must not open a menu.
+    // Electron shows no default menu for a guest, so a preview image, selected
+    // text, and an editable field all get none. Images run their capture in the
+    // guest and write the clipboard from this document (image-menu.ts). Everything
+    // else rebuilds the primary window's edit/copy menu and runs the command
+    // through the guest (text-menu.ts). A superseded guest must not open a menu.
     webview.addEventListener('context-menu', (event) => {
       if (generation !== surface.generation) return
       const params = (event as ContextMenuEvent).params
-      if (params === undefined || params.mediaType !== 'image') return
+      if (params === undefined) return
       const rect = webview.getBoundingClientRect()
       const x = typeof params.x === 'number' ? params.x : 0
       const y = typeof params.y === 'number' ? params.y : 0
-      imageMenu.open({
+      if (params.mediaType === 'image') {
+        imageMenu.open({
+          x: rect.left + x,
+          y: rect.top + y,
+          image: readGuestImage(webview, {
+            x,
+            y,
+            srcURL: typeof params.srcURL === 'string' ? params.srcURL : '',
+          }),
+        })
+        return
+      }
+      const selectionText = typeof params.selectionText === 'string' ? params.selectionText : ''
+      const editable = params.isEditable === true
+      if (!editable && selectionText.length === 0) return
+      textMenuGuest = webview
+      textMenu.open({
         x: rect.left + x,
         y: rect.top + y,
-        image: readGuestImage(webview, {
-          x,
-          y,
-          srcURL: typeof params.srcURL === 'string' ? params.srcURL : '',
-        }),
+        editable,
+        selectionText,
+        flags: params.editFlags,
       })
     })
     surface.guest = webview
@@ -641,6 +690,8 @@ export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     },
     dispose(): void {
       imageMenu.dispose()
+      textMenu.dispose()
+      textMenuGuest = undefined
       for (const surface of surfaces.values()) {
         surface.generation += 1
         destroyGuest(surface)

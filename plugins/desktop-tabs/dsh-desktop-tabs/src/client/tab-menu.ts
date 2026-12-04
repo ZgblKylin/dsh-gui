@@ -1,17 +1,15 @@
 /**
  * The action menu behind one tab row's `⋯` trigger.
  *
- * The tab strip owns the tab and its connection; this module owns only the
- * popup: the menu element appended to the application document, its items,
- * keyboard roving, and every way it closes. Actions are reported through the
- * `select` callback supplied with each open, so the strip keeps ownership of
- * the tab state and the connection lifecycle.
- *
- * The menu is fixed-positioned below its trigger and kept inside the viewport:
- * the strip lives in the Windows caption band and has no layout container of its
- * own, so an absolutely positioned child could be clipped. Its own styles live
- * in `styles.ts`; it is deliberately not a child of the strip.
+ * The tab strip owns the tab and its connection; this module adapts the shared
+ * popup menu (`popup-menu.ts`) to the tab actions: the menu hangs below its
+ * trigger, entries carry their action id, and the trigger's `aria-expanded`
+ * follows every open and close. Actions are reported through the `select`
+ * callback supplied with each open, so the strip keeps ownership of the tab
+ * state and the connection lifecycle.
  */
+
+import { createPopupMenu } from './popup-menu.ts'
 
 /** Marks the open menu root (styles.ts and tests). */
 export const TAB_MENU_ATTR = 'data-dsh-desktop-tabs-tab-menu'
@@ -66,12 +64,6 @@ export interface TabActionMenu {
   dispose(): void
 }
 
-/** Distance between the trigger and the menu. */
-const GAP = 4
-
-/** Keeps the menu inside the viewport. */
-const VIEWPORT_MARGIN = 4
-
 /**
  * Create the tab action menu.
  *
@@ -81,193 +73,50 @@ const VIEWPORT_MARGIN = 4
  * @returns the menu controller.
  */
 export function createTabActionMenu(options: TabActionMenuOptions = {}): TabActionMenu {
-  /** The open menu root; the only trigger for DOM and listeners. */
-  let root: HTMLElement | undefined
-  /** The trigger the menu hangs from while open. */
+  /** The trigger whose `aria-expanded` a close clears. */
   let anchor: HTMLElement | undefined
-  /** The activation callback of the current opening. */
-  let select: ((action: TabMenuAction) => void) | undefined
-  /** Rendered items, in order, while open. */
-  let items: HTMLButtonElement[] = []
-  /** Index into the enabled items that keyboard roving is on. */
-  let focused = 0
-  /** Set by dispose: no DOM is created and no callback fires afterwards. */
+  /** Set by dispose: no attribute changes or opens afterwards. */
   let disposed = false
-  /** Guards the close callback against a focus change that re-enters close. */
-  let closing = false
-
-  /** @returns whether `target` is inside the open menu. */
-  const isInsideMenu = (target: EventTarget | null): boolean => {
-    if (root === undefined || target === null) return false
-    return typeof root.contains === 'function' && root.contains(target as Node)
-  }
-
-  /** @returns whether `target` is the trigger or inside it. */
-  const isInsideAnchor = (target: EventTarget | null): boolean => {
-    if (anchor === undefined || target === null) return false
-    return typeof anchor.contains === 'function' && anchor.contains(target as Node)
-  }
-
-  /** The items that can take focus. */
-  const enabled = (): HTMLButtonElement[] => items.filter((item) => !item.disabled)
-
-  /** Focus one enabled item by its index among enabled items. */
-  const focusEnabled = (index: number): void => {
-    const list = enabled()
-    if (list.length === 0) return
-    const normalized = ((index % list.length) + list.length) % list.length
-    focused = normalized
-    list[normalized]?.focus()
-  }
-
-  /** Move the keyboard focus within the enabled items. */
-  const move = (direction: 'first' | 'last' | 'next' | 'previous'): void => {
-    const list = enabled()
-    if (list.length === 0) return
-    if (direction === 'first') focusEnabled(0)
-    else if (direction === 'last') focusEnabled(list.length - 1)
-    else if (direction === 'next') focusEnabled(focused + 1)
-    else focusEnabled(focused - 1)
-  }
-
-  /** A pointer outside the menu and its trigger dismisses it. */
-  const onPointerDown = (event: Event): void => {
-    if (isInsideMenu(event.target) || isInsideAnchor(event.target)) return
-    close()
-  }
-
-  /** Escape dismisses the menu and returns focus to its trigger. */
-  const onKeyDown = (event: Event): void => {
-    const key = (event as { key?: unknown }).key
-    if (key === 'Escape') {
-      ;(event as { preventDefault?: () => void }).preventDefault?.()
-      const trigger = anchor
-      close()
-      trigger?.focus()
-      return
-    }
-    if (key !== 'ArrowDown' && key !== 'ArrowUp' && key !== 'Home' && key !== 'End') return
-    ;(event as { preventDefault?: () => void }).preventDefault?.()
-    move(key === 'ArrowDown' ? 'next' : key === 'ArrowUp' ? 'previous' : key === 'Home' ? 'first' : 'last')
-  }
-
-  /** Window blur, resize, and scroll move the anchor; dismissing is safer. */
-  const onWindowChange = (): void => { close() }
-
-  /**
-   * Remove the menu DOM and listeners.
-   *
-   * The trigger's `aria-expanded` flips back here, so every close path leaves
-   * the trigger in the same state.
-   */
-  function close(): void {
-    if (root === undefined || closing) return
-    closing = true
-    try {
-      const menu = root
-      const trigger = anchor
-      const done = options.closed
-      root = undefined
+  const menu = createPopupMenu({
+    marker: TAB_MENU_ATTR,
+    iconAttr: TAB_MENU_ICON_ATTR,
+    labelAttr: TAB_MENU_LABEL_ATTR,
+    closed: (): void => {
+      if (anchor !== undefined) anchor.setAttribute('aria-expanded', 'false')
       anchor = undefined
-      select = undefined
-      items = []
-      focused = 0
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeyDown, true)
-      window.removeEventListener('blur', onWindowChange)
-      window.removeEventListener('resize', onWindowChange)
-      window.removeEventListener('scroll', onWindowChange, true)
-      trigger?.setAttribute('aria-expanded', 'false')
-      menu.remove()
-      done?.()
-    } finally {
-      closing = false
-    }
-  }
-
-  /** Clamp each axis so the menu stays fully inside the viewport. */
-  function place(menu: HTMLElement, trigger: HTMLElement): void {
-    const rect = trigger.getBoundingClientRect()
-    const menuRect = menu.getBoundingClientRect()
-    const width = menuRect.width || menu.offsetWidth || 0
-    const height = menuRect.height || menu.offsetHeight || 0
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-    const maxLeft = Math.max(VIEWPORT_MARGIN, viewportWidth - width - VIEWPORT_MARGIN)
-    const left = Math.min(Math.max(VIEWPORT_MARGIN, Math.round(rect.left)), maxLeft)
-    let top = Math.round(rect.bottom + GAP)
-    if (top + height > viewportHeight - VIEWPORT_MARGIN) {
-      const above = Math.round(rect.top - height - GAP)
-      top = above >= VIEWPORT_MARGIN ? above : Math.max(VIEWPORT_MARGIN, viewportHeight - height - VIEWPORT_MARGIN)
-    }
-    menu.style.left = `${left}px`
-    menu.style.top = `${top}px`
-  }
+      options.closed?.()
+    },
+  })
 
   return {
     get element(): HTMLElement | undefined {
-      return root
+      return menu.element
     },
     open(openOptions: TabMenuOpenOptions): void {
       if (disposed) return
-      close()
-      const menu = document.createElement('div')
-      menu.setAttribute('role', 'menu')
-      menu.setAttribute(TAB_MENU_ATTR, '')
-      menu.setAttribute('aria-label', openOptions.label)
-      menu.tabIndex = -1
-      const rendered = openOptions.entries.map((entry) => {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.setAttribute('role', 'menuitem')
-        button.setAttribute('aria-label', entry.label)
-        if (entry.icon !== undefined) {
-          const icon = document.createElement('span')
-          icon.setAttribute(TAB_MENU_ICON_ATTR, '')
-          // The glyph duplicates the label's meaning; screen readers keep the
-          // plain accessible name set on the button above.
-          icon.setAttribute('aria-hidden', 'true')
-          icon.textContent = entry.icon
-          button.append(icon)
-        }
-        const label = document.createElement('span')
-        label.setAttribute(TAB_MENU_LABEL_ATTR, '')
-        label.textContent = entry.label
-        button.append(label)
-        if (entry.title !== undefined) button.title = entry.title
-        button.disabled = entry.disabled === true
-        button.addEventListener('click', () => {
-          if (button.disabled || root !== menu) return
-          const action = entry.action
-          const run = select
-          close()
-          run?.(action)
-        })
-        menu.append(button)
-        return button
-      })
-      document.body.append(menu)
-      root = menu
+      menu.close()
       anchor = openOptions.anchor
-      select = openOptions.select
-      items = rendered
-      focused = 0
       anchor.setAttribute('aria-haspopup', 'menu')
       anchor.setAttribute('aria-expanded', 'true')
-      place(menu, anchor)
-      document.addEventListener('pointerdown', onPointerDown, true)
-      document.addEventListener('keydown', onKeyDown, true)
-      window.addEventListener('blur', onWindowChange)
-      window.addEventListener('resize', onWindowChange)
-      window.addEventListener('scroll', onWindowChange, true)
-      if (items.some((item) => !item.disabled)) focusEnabled(0)
-      else menu.focus()
+      menu.open({
+        label: openOptions.label,
+        anchor: openOptions.anchor,
+        entries: openOptions.entries.map((entry) => ({
+          id: entry.action,
+          label: entry.label,
+          icon: entry.icon,
+          title: entry.title,
+          disabled: entry.disabled,
+        })),
+        select: (id): void => { openOptions.select(id as TabMenuAction) },
+      })
     },
-    close,
+    close(): void {
+      menu.close()
+    },
     dispose(): void {
-      if (disposed) return
       disposed = true
-      close()
+      menu.dispose()
     },
   }
 }

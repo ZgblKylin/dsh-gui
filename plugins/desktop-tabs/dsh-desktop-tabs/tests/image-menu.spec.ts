@@ -29,6 +29,7 @@ import {
   readGuestImage,
 } from '../src/client/image-menu.ts'
 import { createRemoteView, type RemoteView } from '../src/client/view.ts'
+import { TEXT_MENU_ATTR } from '../src/client/text-menu.ts'
 
 let failures = 0
 /** @returns whether the assertion held; counts a mismatch as a failure. */
@@ -103,6 +104,8 @@ class FakeElement extends FakeEventTarget {
   hidden = false
   disabled = false
   focused = false
+  /** Editing commands the view layer executed on this guest. */
+  readonly commands: string[] = []
   /** The rect `getBoundingClientRect()` reports; tests may move a guest. */
   readonly layout = { left: 0, top: 0, width: 120, height: 34 }
   clientWidth = 0
@@ -177,6 +180,13 @@ class FakeElement extends FakeEventTarget {
   executeJavaScript(_code: string, _userGesture?: boolean): Promise<unknown> {
     return Promise.resolve(undefined)
   }
+
+  undo(): void { this.commands.push('undo') }
+  redo(): void { this.commands.push('redo') }
+  cut(): void { this.commands.push('cut') }
+  copy(): void { this.commands.push('copy') }
+  paste(): void { this.commands.push('paste') }
+  selectAll(): void { this.commands.push('selectAll') }
 }
 
 /** The fake document the menu, the view layer, and the title layer read. */
@@ -327,9 +337,19 @@ async function until(condition: () => boolean, label: string): Promise<void> {
   check(false, label)
 }
 
-/** @returns the menu root inside the fake document body, if any. */
+/** @returns the image menu root inside the fake document body, if any. */
 function openMenuRoot(document: FakeDocument): FakeElement | undefined {
   return document.body.children.find((child) => child.getAttribute(MENU_ATTR) !== null)
+}
+
+/** @returns the text menu root inside the fake document body, if any. */
+function textMenuRoot(document: FakeDocument): FakeElement | undefined {
+  return document.body.children.find((child) => child.getAttribute(TEXT_MENU_ATTR) !== null)
+}
+
+/** @returns the text menu item carrying one accessible label. */
+function textMenuItem(root: FakeElement | undefined, label: string): FakeElement | undefined {
+  return root?.children.find((child) => child.getAttribute('aria-label') === label)
 }
 
 /** @returns whether a promise rejects. */
@@ -646,7 +666,38 @@ async function viewWiring(): Promise<void> {
     check(guest.focused === true, 'view: closing the menu returns focus to the guest')
 
     guest.dispatch('context-menu', { params: { x: 1, y: 1, mediaType: 'none' } })
-    check(openMenuRoot(document) === undefined, 'view: a non-image context menu opens nothing')
+    check(openMenuRoot(document) === undefined && textMenuRoot(document) === undefined, 'view: a context menu without a selection or editable target opens nothing')
+
+    guest.dispatch('context-menu', { params: { x: 4, y: 6, mediaType: 'none', selectionText: 'hello', isEditable: false, editFlags: { canCopy: true } } })
+    const textRoot = textMenuRoot(document)
+    check(textRoot !== undefined, 'view: a text selection opens the text menu')
+    check(textRoot?.style.left === '14px' && textRoot?.style.top === '26px', 'view: the text menu follows the guest rect plus the event point')
+    check(textRoot?.children[0]?.getAttribute('aria-label') === '复制', 'view: a text selection offers copy')
+    guest.focused = false
+    textRoot?.children[0]?.dispatch('click')
+    check(textMenuRoot(document) === undefined, 'view: copying closes the text menu')
+    check(guest.commands.join(',') === 'copy', 'view: copying runs the guest copy command')
+    check(guest.focused === true, 'view: the text menu returns focus to the guest')
+
+    guest.dispatch('context-menu', { params: { x: 1, y: 1, mediaType: 'none', selectionText: '', isEditable: false, editFlags: {} } })
+    check(textMenuRoot(document) === undefined, 'view: an empty non-editable context menu opens nothing')
+
+    guest.dispatch('context-menu', {
+      params: {
+        x: 2, y: 3, mediaType: 'none', selectionText: '', isEditable: true,
+        editFlags: { canUndo: true, canRedo: true, canCut: true, canCopy: true, canPaste: true, canSelectAll: true },
+      },
+    })
+    const editRoot = textMenuRoot(document)
+    check(editRoot?.children.length === 8, 'view: an editable target gets the full edit menu')
+    textMenuItem(editRoot, '粘贴')?.dispatch('click')
+    check(guest.commands.join(',') === 'copy,paste', 'view: paste runs the guest paste command')
+
+    guest.dispatch('context-menu', { params: { x: 1, y: 1, mediaType: 'none', selectionText: 'bye', isEditable: false } })
+    check(textMenuRoot(document) !== undefined, 'view: the text menu opens again')
+    view.hide()
+    check(textMenuRoot(document) === undefined, 'view: hiding the layer closes the text menu')
+    view.activate('remote')
 
     guest.dispatch('context-menu', { params: { x: 1, y: 1, mediaType: 'image', srcURL: 'http://r.test/i.png' } })
     check(openMenuRoot(document) !== undefined, 'view: a second image context menu opens')
@@ -684,7 +735,9 @@ async function staleGuest(): Promise<void> {
   const fresh = surface?.children.find((child) => child.tag === 'webview')
   check(stale !== undefined && fresh !== undefined && stale !== fresh, 'stale: the refresh mounted a new guest')
   stale?.dispatch('context-menu', { params: { x: 1, y: 1, mediaType: 'image', srcURL: 'http://r.test/i.png' } })
-  check(openMenuRoot(document) === undefined, 'stale: a superseded guest opens no menu')
+  check(openMenuRoot(document) === undefined, 'stale: a superseded guest opens no image menu')
+  stale?.dispatch('context-menu', { params: { x: 1, y: 1, mediaType: 'none', selectionText: 'x', isEditable: false } })
+  check(textMenuRoot(document) === undefined, 'stale: a superseded guest opens no text menu')
   view.dispose()
 }
 

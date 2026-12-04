@@ -46,7 +46,8 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | host 半 | `src/remote/wsl.ts` | `wsl.exe` 传输层（`-d <发行版>` / `-u <账号>`、脚本走 stdin 的 `bash -l -s`、`WSL_UTF8` 与 UTF-16LE 兜底解码）、发行版列表解析、端口探测脚本、启动失败分类 |
 | client 半 | `src/client/index.ts` | 探测 `window.dshDesktop.browser`（protocol version 1）；缺失则完全惰性 |
 | client 半 | `src/client/tabs.ts` | 标签条几何、标签与连接状态、切换与增删改、持久化、连接日志轮询、标签操作菜单的接线 |
-| client 半 | `src/client/tab-menu.ts` | 标签操作下拉菜单：刷新/重启/断开三项（各带图标）、定位与视口夹取、键盘导航、失焦/滚动/Esc 关闭 |
+| client 半 | `src/client/popup-menu.ts` | 通用弹层菜单：按锚点或视口坐标定位并夹取进窗口、条目/分隔符渲染、键盘导航、失焦/滚动/Esc/选择关闭 |
+| client 半 | `src/client/tab-menu.ts` | 标签操作下拉菜单：把通用弹层接到刷新/重启/断开三项，维护触发按钮的 `aria-expanded` |
 | 双壳共享 | `src/client/ui/connection-list.js` | `+` 面板：搜索框、可折叠的「已配置」「SSH 主机」「WSL 主机」三组、行内编辑/删除（无 import 纯 DOM 工厂） |
 | 双壳共享 | `src/client/ui/connection-settings.js` | 右侧启动参数面板：账号、工作路径、启动命令、两个内置预设、确认/取消（无 import 纯 DOM 工厂） |
 | client 半 | `src/client/api.ts` | 宿主 API 客户端（读写 `{ tabs, connections }`、连接状态、`up`/`down`、SSH 与 WSL 主机） |
@@ -58,6 +59,7 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | client 半 | `src/client/notify-relay.ts` | 远端通知转接：向 guest 注入 Notification shim、取回队列并在应用文档重放 |
 | client 半 | `src/client/clipboard-relay.ts` | 远端剪贴板回退：向 guest 注入 writeText 回退，异步写被拒时走 `execCommand('copy')` |
 | client 半 | `src/client/image-menu.ts` | 远端图片右键菜单：guest 取图脚本、data URL 写剪贴板、应用文档自绘菜单与生命周期 |
+| client 半 | `src/client/text-menu.ts` | 远端文本/编辑右键菜单：按 `isEditable`、`selectionText`、`editFlags` 生成撤销/重做/剪切/复制/粘贴/全选，经 guest 的编辑命令执行 |
 | client 半 | `src/client/styles.ts` | 自有的 `<style>`（`--dsw-*` token、`no-drag`、`z-index: 1100`/`900`） |
 
 ## 配置：`<DSH_HOME>/gui/desktop-tabs.json`
@@ -209,36 +211,40 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 devtools 里执行 `window.__dshNotifyRelay.test()`），应用未聚焦时应出现系统通知；点击代码块
 复制按钮后，在应用文档或任意编辑器粘贴应得到代码块内容。
 
-## 远端图片右键菜单（复制图片）
+## 远端右键菜单（图片 / 文本 / 编辑）
 
 Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程只处理主窗口的可编辑控件与
-选区文本），所以远端会话里打开会话大图预览后右键没有任何菜单。应用文档的渲染进程能拿到 guest
-的 `context-menu` 事件，菜单与剪贴板写入都在这里完成：
+选区文本）。应用文档的渲染进程能拿到 guest 的 `context-menu` 事件，因此菜单在应用文档里自绘，
+命令则回到 guest 执行：
 
-- **菜单**：`view.ts` 给每个 guest 监听 `context-menu`；`params.mediaType === 'image'` 时用
-  guest 的 `getBoundingClientRect().left/top + params.x/y` 作为视口坐标，在应用文档里显示一个
-  `role="menu"` 的自绘菜单（唯一菜单项「复制图片」；打开时聚焦菜单项并夹取进窗口内）。再次
-  右键重开；`Esc`、菜单外 `pointerdown`、窗口 `blur`/`resize`/`scroll`、切换/隐藏/刷新/关闭
-  标签、图层 dispose 都会关闭菜单。关闭后焦点交还当前 guest；被替换（generation 失效）的
-  guest 不再弹菜单。
-- **取图**：打开菜单时向 guest 求值取图脚本（`webview.executeJavaScript`，与通知/剪贴板转接
-  同一通道）：`document.elementFromPoint(x, y)` 向上找 `IMG`，找不到再按 `currentSrc/src`
-  匹配 `document.images`；canvas 按 `naturalWidth`/`naturalHeight` 绘制后
-  `toDataURL('image/png')`。canvas 被污染（`toDataURL` 抛错）或找不到元素时，用
-  `fetch(srcURL, { credentials: 'include' })` 取回 blob，经 `Image` + canvas 重编码为 PNG。
-  只有 `data:image/png;base64,` 前缀的结果会被接受。
-- **为什么在应用文档写剪贴板**：guest 会话拒绝一切权限（`navigator.clipboard.write` 被拒，也
-  没有可用 preload），不能直接写图；应用文档是 `dsh-app://app`（secure context），其 session
-  放行非媒体权限，且点击菜单项本身给应用文档焦点与用户激活。写入把 guest 返回的 data URL 用
-  `fetch(dataUrl)` 转成 Blob，再 `new ClipboardItem({ 'image/png': blob })` 交给
-  `navigator.clipboard.write`。放在应用文档也让写入不必与 guest 的权限检查对抗。
-- **失败文案**：guest 没取到图（元素找不到、取图被拒、返回非 PNG）时菜单项显示
-  「无法读取图片」并禁用；应用文档写入失败（无 `ClipboardItem`、解码失败、权限拒绝）时显示
-  「复制失败，请重试」，1.5 s 后恢复为可重试的「复制图片」。
+- **菜单面**：`view.ts` 给每个 guest 监听 `context-menu`，用 guest 的
+  `getBoundingClientRect().left/top + params.x/y` 作为视口坐标，打开 `popup-menu.ts` 提供的
+  `role="menu"` 弹层（打开时聚焦首个可用项并夹取进窗口内）。再次右键重开；`Esc`、菜单外
+  `pointerdown`、窗口 `blur`/`resize`/`scroll`、切换/隐藏/刷新/关闭标签、图层 dispose 都会
+  关闭菜单。关闭后焦点交还当前 guest；被替换（generation 失效）的 guest 不再弹菜单。
+- **图片**：`params.mediaType === 'image'` 时走 `image-menu.ts`。打开菜单时向 guest 求值取图
+  脚本（`webview.executeJavaScript`，与通知/剪贴板转接同一通道）：`document.elementFromPoint`
+  向上找 `IMG`，找不到再按 `currentSrc/src` 匹配 `document.images`；canvas 按
+  `naturalWidth`/`naturalHeight` 绘制后 `toDataURL('image/png')`。canvas 被污染或找不到元素
+  时，用 `fetch(srcURL, { credentials: 'include' })` 取回 blob，经 `Image` + canvas 重编码为
+  PNG。只有 `data:image/png;base64,` 前缀的结果会被接受。菜单项「复制图片」在应用文档写剪贴板：
+  guest 会话拒绝一切权限（`navigator.clipboard.write` 被拒，也没有可用 preload），应用文档是
+  `dsh-app://app`（secure context），其 session 放行非媒体权限，且点击菜单项本身给应用文档焦点
+  与用户激活。写入把 guest 返回的 data URL 用 `fetch(dataUrl)` 转成 Blob，再
+  `new ClipboardItem({ 'image/png': blob })` 交给 `navigator.clipboard.write`。guest 没取到图时
+  菜单项显示「无法读取图片」并禁用；应用文档写入失败时显示「复制失败，请重试」，1.5 s 后恢复。
+- **文本与编辑**：其余右键走 `text-menu.ts`，复刻主窗口的菜单规则。`params.isEditable === true`
+  时按 `params.editFlags` 生成撤销/重做/剪切/复制/粘贴/全选，动作通过 `<webview>` 的
+  `undo`/`redo`/`cut`/`copy`/`paste`/`selectAll` 命令在 guest 的聚焦帧执行；xterm 在 guest 内
+  收到右键时会把它隐藏的输入 textarea 移到光标下并选中终端选区，因此远端 sidebar 终端的右键
+  与本地一样得到编辑菜单，「复制」拿到的是终端选区。非编辑目标只有在
+  `params.selectionText` 非空时出现「复制」一项；两者都不满足时不弹菜单（与主窗口一致）。
 
-验证：连上远端标签、打开会话里的大图预览后右键图片，菜单应只有「复制图片」；点击后可在任意
-编辑器粘贴出该图。`tests/image-menu.spec.ts` 用 Node 直跑的 fake DOM 覆盖定位、取图、复制、
-失败与关闭路径。
+验证：连上远端标签后，① 打开会话大图预览右键图片，菜单只有「复制图片」，点击后可在任意编辑器
+粘贴图片；② 在会话文本或 sidebar 终端里选中文本后右键，出现「复制」，点击后粘贴得到所选文本；
+③ 在远端输入框右键，编辑菜单的禁用状态与 `editFlags` 一致，粘贴可用。`tests/image-menu.spec.ts`
+与 `tests/text-menu.spec.ts` 用 Node 直跑的 fake DOM 覆盖定位、取图/复制、失败文案、编辑菜单
+条目与禁用态、键盘导航、关闭路径和视图层 `context-menu` 接线。
 
 ## 远程标签的客户端存储（localStorage）
 
@@ -315,8 +321,8 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
   主窗口标题跟随主文档 `document.title`。若外壳改为自行管理窗口标题（例如 `preventDefault`），
   本插件便无法再影响窗口标题（标签页内行为不受影响）。远程标题**原样使用**，不截断、不拼接
   标签名；空/纯空白标题按本机标题处理。后台标签的标题更新只会被记录，等它再次激活才应用。
-- 远端右键菜单只处理 `mediaType === 'image'`：图片以外的右键（文本、链接、可编辑控件）仍没有
-  应用菜单（Electron 不给 guest 默认菜单），维持桌面外壳的现状。
+- 远端右键菜单覆盖图片、纯文本选区与可编辑控件；链接、音视频、下载等主窗口原生菜单里的其它
+  动作仍没有（Electron 不给 guest 默认菜单），也不提供「另存为」「检查元素」等 guest 专属项。
 - 「复制图片」是 canvas 重编码得到的 PNG 位图：动图只取当前帧，EXIF/色彩配置等原始格式信息
   丢失（透明通道保留），超大图还受 Chromium 的 canvas 尺寸上限约束。
 - 取图依赖 guest 页面的 image 元素：命中 `elementFromPoint` 或 `document.images` 的
@@ -537,9 +543,11 @@ npm run build:desktop -- --plugins-only   # 装进 <runtime-root>/.dsh/profiles/
 确认取消、失败文案在面板内可见）、`tab-menu.spec.ts`（标签操作菜单：三项与图标、禁用项、选中/关闭、
 定位夹取、键盘导航与 Esc 焦点归还）、`view-retention.spec.ts`（切换保留、刷新卸载、租约与轮询
 释放、窗口标题跟随活跃标签与恢复）、`window-title.spec.ts`（窗口标题状态机：采样、接管期间
-写回、远程切换不重采样、恢复与 dispose）、`clipboard-relay.spec.ts`、`notify-relay.spec.ts`
-与 `image-menu.spec.ts`（远端图片右键菜单：取图脚本、菜单定位与关闭、复制、失败文案、视图层
-`context-menu` 接线）、`guest-storage.spec.ts`（远端标签 localStorage 快照：只写回缺失键、
+写回、远程切换不重采样、恢复与 dispose）、`clipboard-relay.spec.ts`、`notify-relay.spec.ts`、
+`image-menu.spec.ts`（远端图片右键菜单：取图脚本、菜单定位与关闭、复制、失败文案）与
+`text-menu.spec.ts`（远端文本/编辑右键菜单：条目与禁用态、键盘导航、关闭、焦点归还）
+（两者都覆盖视图层 `context-menu` 接线）、
+`guest-storage.spec.ts`（远端标签 localStorage 快照：只写回缺失键、
 保存与恢复往返、256 KiB 上限与诊断、sessionStorage 标记阻止二次重载、端口变化仍恢复、
 跨 host 不迁移、周期保存与单飞写入、拆除前冲存的成功/失败/超时、按标签删除）、
 `remote-tab-supervisor.spec.ts`（远程标签子进程生命周期：就绪握手、超时、异常退出、

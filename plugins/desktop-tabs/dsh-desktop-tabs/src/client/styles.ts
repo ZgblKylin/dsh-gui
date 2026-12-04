@@ -482,12 +482,13 @@ html[data-dsh-desktop-tabs-cover] body { background: var(--dsw-alias-bg-base, #1
   color: var(--dsw-alias-label-secondary);
   background: transparent;
 }
-/* The per-tab action menu (tab-menu.ts). It hangs below its trigger in viewport
-   coordinates and is appended to the application document, not the strip, so it
-   carries its own button treatment; it sits one step above the view layer. */
-[data-dsh-desktop-tabs-tab-menu] {
+/* The popup menus (popup-menu.ts, tab-menu.ts, text-menu.ts). They are appended
+   to the application document in viewport coordinates, not to the strip or the
+   view layer, so they carry their own button treatment and sit one step above
+   the remote-view layer. */
+[data-dsh-desktop-tabs-tab-menu],
+[data-dsh-desktop-tabs-text-menu] {
   position: fixed;
-  min-width: 112px;
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 8px;
@@ -497,7 +498,10 @@ html[data-dsh-desktop-tabs-cover] body { background: var(--dsw-alias-bg-base, #1
   -webkit-app-region: no-drag;
   z-index: 2147483002;
 }
-[data-dsh-desktop-tabs-tab-menu] button {
+[data-dsh-desktop-tabs-tab-menu] { min-width: 112px; }
+[data-dsh-desktop-tabs-text-menu] { min-width: 132px; }
+[data-dsh-desktop-tabs-tab-menu] button,
+[data-dsh-desktop-tabs-text-menu] button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -528,14 +532,22 @@ html[data-dsh-desktop-tabs-cover] body { background: var(--dsw-alias-bg-base, #1
   overflow: hidden;
   text-overflow: ellipsis;
 }
-[data-dsh-desktop-tabs-tab-menu] button:hover:not(:disabled) {
+[data-dsh-desktop-tabs-text-menu] [role='separator'] {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--dsw-alias-border-l1);
+}
+[data-dsh-desktop-tabs-tab-menu] button:hover:not(:disabled),
+[data-dsh-desktop-tabs-text-menu] button:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover);
 }
-[data-dsh-desktop-tabs-tab-menu] button:focus-visible {
+[data-dsh-desktop-tabs-tab-menu] button:focus-visible,
+[data-dsh-desktop-tabs-text-menu] button:focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);
   outline-offset: -2px;
 }
-[data-dsh-desktop-tabs-tab-menu] button:disabled {
+[data-dsh-desktop-tabs-tab-menu] button:disabled,
+[data-dsh-desktop-tabs-text-menu] button:disabled {
   color: var(--dsw-alias-label-secondary);
   background: transparent;
 }
