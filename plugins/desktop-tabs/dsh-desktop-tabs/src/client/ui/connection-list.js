@@ -80,6 +80,9 @@
  * @property {() => Promise<void> | void} [onRefreshRemote]
  *   Reload the remote host list (the remote group's heading refresh); a rejection
  *   is shown in the panel.
+ * @property {(open: boolean) => void} [onVisibilityChange]
+ *   Called after the panel opens or closes. Shells whose remote view is composited
+ *   above the page use it to keep the view out of the way while this panel is up.
  *
  * @typedef {object} ConnectionList
  * @property {HTMLElement} element The panel to append to the document.
@@ -515,18 +518,22 @@ export function createConnectionList(handlers) {
   }
 
   const closePanel = () => {
+    if (!open) return
     open = false
     element.hidden = true
     document.removeEventListener('keydown', onEscape, true)
+    handlers.onVisibilityChange?.(false)
   }
 
   const openPanel = () => {
+    if (open) return
     open = true
     element.hidden = false
     showStatus(pending)
     document.addEventListener('keydown', onEscape, true)
     render()
     search.focus()
+    handlers.onVisibilityChange?.(true)
   }
 
   search.addEventListener('input', render)

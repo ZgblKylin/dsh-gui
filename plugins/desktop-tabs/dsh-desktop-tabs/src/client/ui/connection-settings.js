@@ -26,6 +26,9 @@
  * @property {(draft: ConnectionDraft) => Promise<void> | void} onConfirm
  *   Save the draft and open or reconnect its tab; a rejection is shown in the panel.
  * @property {() => void} onCancel Dismiss the panel without saving.
+ * @property {(open: boolean) => void} [onVisibilityChange]
+ *   Called after the panel opens or closes. Shells whose remote view is composited
+ *   above the page use it to keep the view out of the way while this panel is up.
  *
  * @typedef {object} ConnectionSettings
  * @property {HTMLElement} element The panel to append to the document.
@@ -155,11 +158,13 @@ export function createConnectionSettings(handlers) {
    * name is the browser's `window.close` in this document.
    */
   const closePanel = () => {
+    if (!open) return
     open = false
     element.hidden = true
     togglePresets(false)
     showStatus(undefined)
     document.removeEventListener('keydown', onKeydown, true)
+    handlers.onVisibilityChange?.(false)
   }
 
   const onKeydown = (event) => {
@@ -218,6 +223,7 @@ export function createConnectionSettings(handlers) {
       element.hidden = false
       document.addEventListener('keydown', onKeydown, true)
       account.focus()
+      handlers.onVisibilityChange?.(true)
     },
     close: closePanel,
     fail: (text) => { showStatus(text) },

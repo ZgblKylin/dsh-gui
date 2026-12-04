@@ -38,6 +38,20 @@ export interface RemoteView {
   unload(id: string): void
   /** Delete one tab's saved guest storage; call only when the tab itself is deleted. */
   removeStoredState(id: string): void
+  /**
+   * Keep the view layer open (as the app document) while an application-document
+   * overlay must be seen above it. Idempotent: the layer keeps a suspended state
+   * marker until the matching `resume`, so opening a second overlay does not hide
+   * twice. The `<webview>` layer draws the overlay above the guest, so it treats
+   * this as a no-op.
+   */
+  suspend(id: string): void
+  /**
+   * Leave the suspended state and show the active tab's view again (with focus),
+   * unless another overlay or the image menu still covers it. Safe to call
+   * without a matching `suspend`.
+   */
+  resume(id: string): void
   /** Reveal the native UI; every tab's guest stays alive. */
   hide(): void
   /** Unload every guest and detach the layer. */

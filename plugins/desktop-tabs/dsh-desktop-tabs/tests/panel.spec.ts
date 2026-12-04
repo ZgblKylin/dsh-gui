@@ -508,10 +508,43 @@ function typeHelpers(): void {
   check(hostOfWsl(undefined) === undefined, 'types: a missing descriptor names no host')
 }
 
+/**
+ * Overlay visibility reports: the desktop shell suspends its native view layer
+ * from these callbacks while either panel is up. Each transition is reported once,
+ * so two opens cannot leave the shell believing two overlays are open.
+ */
+function visibilityCallbacks(): void {
+  installFakeDom()
+  const seen: string[] = []
+  const panel = createConnectionList({
+    ...recordingHandlers().handlers,
+    onVisibilityChange: (open: boolean) => { seen.push(`panel:${open}`) },
+  })
+  panel.open()
+  panel.open()
+  panel.close()
+  panel.close()
+  check(seen.join(',') === 'panel:true,panel:false', 'panel: visibility changes report open and close once each')
+
+  seen.length = 0
+  const config = createConnectionSettings({
+    onConfirm: () => {},
+    onCancel: () => {},
+    onVisibilityChange: (open: boolean) => { seen.push(`config:${open}`) },
+  })
+  config.open({ kind: 'ssh', title: 'peer', ssh: { host: 'peer' }, account: '', workdir: '', startCommand: '' })
+  config.close()
+  config.close()
+  check(seen.join(',') === 'config:true,config:false', 'config: visibility changes report open and close once each')
+  panel.dispose()
+  config.dispose()
+}
+
 configuredRows()
 wslHosts()
 await configPanel()
 typeHelpers()
+visibilityCallbacks()
 
 if (failures > 0) {
   console.error(`panel: ${failures} assertion(s) failed`)

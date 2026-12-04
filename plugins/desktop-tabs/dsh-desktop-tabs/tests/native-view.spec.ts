@@ -16,6 +16,7 @@
  */
 import { createNativeRemoteView } from '../src/client/native-view.ts'
 import { NOTIFY_SHIM_SOURCE } from '../src/client/notify-relay.ts'
+import { createOverlayGate } from '../src/client/overlay-gate.ts'
 import type { DesktopTabViewsBridge } from '../src/client/bridge.ts'
 
 let failures = 0
@@ -187,6 +188,7 @@ interface FakeBridge {
   created: { tabId: string; url: string; notifyShim?: string }[]
   shown: string[]
   hidden: string[]
+  destroyed: string[]
   focused: string[]
   executed: { tabId: string; code: string }[]
   notify(listener: (event: { tabId: string; payload: { kind: 'notify'; title: string; body?: string } }) => void): void
@@ -206,6 +208,7 @@ function fakeBridge(image: string | null): FakeBridge {
     created: [],
     shown: [],
     hidden: [],
+    destroyed: [],
     focused: [],
     executed: [],
     stops: { notify: false, contextMenu: false },
@@ -221,7 +224,7 @@ function fakeBridge(image: string | null): FakeBridge {
     setBounds: async () => {},
     show: async (tabId: string) => { fake.shown.push(tabId) },
     hide: async (tabId: string) => { fake.hidden.push(tabId) },
-    destroy: async () => {},
+    destroy: async (tabId: string) => { fake.destroyed.push(tabId) },
     focus: async (tabId: string) => { fake.focused.push(tabId) },
     execute: async (tabId: string, code: string) => {
       fake.executed.push({ tabId, code })
@@ -264,6 +267,44 @@ function copyItemOf(document: FakeDom['document']): FakeElement | undefined {
 }
 
 const PNG = 'data:image/png;base64,iVBORw0KGgo='
+
+/* ── overlay gate: one suspension per open/close run ────────── */
+{
+  const calls: string[] = []
+  let activeTab: string | undefined = 't'
+  const gate = createOverlayGate({
+    suspend: (id: string) => { calls.push(`suspend:${id}`) },
+    resume: (id: string) => { calls.push(`resume:${id}`) },
+  }, () => activeTab)
+  gate.set('menu', true)
+  gate.set('panel', true)
+  check(calls.join(',') === 'suspend:t', 'the first overlay suspends the active tab once')
+  gate.set('menu', false)
+  check(calls.join(',') === 'suspend:t', 'closing one of two overlays keeps the view suspended')
+  gate.set('panel', false)
+  check(calls.at(-1) === 'resume:t', 'the last overlay resumes the active tab')
+  // No remote tab is shown when the overlay opens: the later activation asks the
+  // gate to sync, so the view that appears under the overlay stays hidden too.
+  calls.length = 0
+  activeTab = undefined
+  gate.set('menu', true)
+  check(calls.length === 0, 'an overlay over the local tab suspends nothing')
+  activeTab = 'u'
+  gate.sync()
+  check(calls.join(',') === 'suspend:u', 'a tab activated under the overlay is suspended')
+  gate.set('menu', false)
+  check(calls.at(-1) === 'resume:u', 'closing the overlay resumes the tab that is active now')
+  // A tab switch while the overlay stays open must not resume early or attach
+  // the wrong tab; the resume names the tab that is active at close time.
+  calls.length = 0
+  activeTab = 't'
+  gate.set('menu', true)
+  activeTab = 'u'
+  gate.sync()
+  check(calls.join(',') === 'suspend:t', 'switching tabs while suspended keeps the single suspension')
+  gate.set('menu', false)
+  check(calls.at(-1) === 'resume:u', 'the resume follows the active tab after a switch')
+}
 
 const { document } = installFakeDom()
 const fake = fakeBridge(PNG)
@@ -356,10 +397,58 @@ fake.contextMenu({
 check(menuOf(document) === undefined, 'a non-image context menu is ignored')
 check(fake.hidden.length === 1, 'a non-image context menu leaves the view attached')
 
+/* ── application-document overlay suspension ────────────────── */
+view.suspend('t')
+check(fake.hidden.filter((id) => id === 't').length === 2, 'suspend detaches the active view')
+view.suspend('t')
+check(fake.hidden.filter((id) => id === 't').length === 2, 'a repeated suspend is a state marker, not another hide')
+await tick()
+view.resume('t')
+check(fake.shown.filter((id) => id === 't').length === 3, 'resume reattaches the active view')
+view.resume('t')
+check(fake.shown.filter((id) => id === 't').length === 3, 'a repeated resume attaches nothing')
+
+// A tab switch while an overlay is open must never attach the new tab under the
+// overlay; the matching resume follows whichever tab is active then.
+view.activate('u')
+view.show('u', { account: 'desktop-tabs:u', url: 'http://remote.test/u', title: 'U' })
+await tick()
+check(fake.created.some((request) => request.tabId === 'u'), 'the second tab view was created')
+check(fake.shown.includes('u'), 'the second tab attached while no overlay was open')
+view.suspend('u')
+check(fake.hidden.filter((id) => id === 'u').length === 1, 'suspending hides the second tab')
+const shownBeforeSwitch = fake.shown.length
+view.activate('t')
+await tick()
+check(fake.shown.length === shownBeforeSwitch, 'switching tabs under an overlay attaches no view')
+check(fake.hidden.filter((id) => id === 'u').length === 1, 'the previous tab stays detached')
+view.resume('t')
+await tick()
+check(fake.shown.at(-1) === 't', 'resume attaches the tab that is active now, not the suspended one')
+check(fake.focused.at(-1) === 't', 'resume hands focus to that tab')
+
+// A guest that finishes creating while the overlay is open waits for `resume`
+// instead of appearing above the overlay.
+view.suspend('u')
+view.activate('u')
+const shownBeforeCreate = fake.shown.length
+view.show('u', { account: 'desktop-tabs:u', url: 'http://remote.test/u2', title: 'U' })
+await tick()
+check(fake.created.at(-1)?.tabId === 'u', 'a view created under the overlay is still created')
+check(fake.shown.length === shownBeforeCreate, 'a view created under the overlay is not attached')
+view.resume('u')
+await tick()
+check(fake.shown.at(-1) === 'u', 'resume attaches the view created under the overlay')
+
 /* ── dispose releases both relay subscriptions ──────────────── */
+view.suspend('u')
+const shownBeforeDispose = fake.shown.length
 view.dispose()
 check(fake.stops.notify, 'notify subscription disposed')
 check(fake.stops.contextMenu, 'context-menu subscription disposed')
+check(fake.destroyed.includes('t') && fake.destroyed.includes('u'), 'dispose destroys every view')
+view.resume('u')
+check(fake.shown.length === shownBeforeDispose, 'resume after dispose never reattaches a view')
 
 // Restore the globals this test replaced.
 ;(globalThis as unknown as { Notification: unknown }).Notification = priorNotification

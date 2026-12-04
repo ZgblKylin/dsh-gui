@@ -617,6 +617,13 @@ function createWebviewRemoteView(bridge: DesktopBrowserBridge): RemoteView {
     hide(): void {
       showActive(undefined)
     },
+    suspend(): void {
+      // The leased `<webview>` sits in this document, so an application overlay
+      // already paints above it; nothing has to be detached.
+    },
+    resume(): void {
+      // Nothing was suspended; see `suspend`.
+    },
     dispose(): void {
       imageMenu.dispose()
       for (const surface of surfaces.values()) {

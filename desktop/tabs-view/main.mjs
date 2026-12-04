@@ -25,6 +25,10 @@
  * - 图片右键菜单：本模块监听视图的 `context-menu`，只转发 `mediaType === 'image'` 的事件；
  *   点击点按主窗口缩放系数换算回渲染页 CSS 像素，渲染页用 `dsh-tabs:execute` 在视图里执行
  *   既有的取图脚本并由应用文档写剪贴板。
+ * - 文本/可编辑右键菜单：同一监听对选区文本与可编辑控件弹出主进程原生菜单（OS 菜单在所有
+ *   web 内容之上，视图不需要卸下）。终端（xterm）的选区不进入 Chromium 的原生选区，因此
+ *   按点击点确认落在 `.xterm` 内后，向该元素派发一次合成 `copy` 事件读取 xterm 自己的选区，
+ *   菜单项直接写系统剪贴板。
  * - 桌面快捷键：主进程的 `keyboard` 模块为每个视图调用 `attachNativeGuest`，在
  *   `before-input-event` 上复用同一套绑定匹配：应用级快捷键被拦截并转给渲染页，其余按键
  *   照常进入远端页面。视图销毁时调用返回的 disposer。
@@ -49,7 +53,7 @@
  */
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { app, ipcMain, session, WebContentsView } from 'electron'
+import { app, clipboard, ipcMain, Menu, session, WebContentsView } from 'electron'
 
 /** IPC 通道前缀；preload 侧使用同名通道。 */
 const CHANNEL = 'dsh-tabs:'
@@ -69,6 +73,13 @@ const MAX_RELAY_SCRIPT_LENGTH = 64 * 1024
 const MAX_EXECUTE_LENGTH = 256 * 1024
 /** 只放开给视图加载 origin 的剪贴板权限。 */
 const CLIPBOARD_PERMISSIONS = new Set(['clipboard-read', 'clipboard-sanitized-write'])
+/** 原生右键菜单的固定标签（与桌面外壳自带菜单的中文文案一致）。 */
+const MENU_COPY_LABEL = '复制'
+const MENU_CUT_LABEL = '剪切'
+const MENU_PASTE_LABEL = '粘贴'
+const MENU_SELECT_ALL_LABEL = '全选'
+/** 终端选区探测返回文本的上限；超出按“没有选区”处理，避免把整屏内容送进剪贴板。 */
+const MAX_TERMINAL_SELECTION_LENGTH = 1024 * 1024
 /**
  * 挂载后推迟多少毫秒再做 true→false 跳变。
  * 同一 tick 内调用只会让渲染页变成 visible，合成器不会把新视图放上屏。
@@ -346,6 +357,9 @@ function applyBounds(host, entry) {
 function destroyView(host, tabId) {
   const entry = host.views.get(tabId)
   if (entry === undefined) return
+  // A native context menu outlives its trigger only until the next gesture; a
+  // view that is being destroyed can no longer serve its edit actions.
+  closeNativeMenu(host)
   host.views.delete(tabId)
   hideView(host, tabId)
   if (typeof entry.detachInput === 'function') {
@@ -440,6 +454,105 @@ function imageMenuParams(params) {
     mediaType: 'image',
     srcURL: typeof params.srcURL === 'string' ? params.srcURL : '',
   }
+}
+
+/** 关闭本窗口弹出的原生菜单（如果有）。 */
+function closeNativeMenu(host) {
+  const menu = host.menu
+  if (menu === undefined) return
+  host.menu = undefined
+  try {
+    menu.closePopup()
+  } catch (error) {
+    console.error('tabs view: menu.closePopup failed', error)
+  }
+}
+
+/**
+ * 在拥有该视图的主窗口上弹出一个原生菜单。
+ *
+ * 原生菜单是 OS 层弹窗，位于所有 web 内容（含子视图）之上，因此弹出时视图保持挂载，
+ * 不需要像应用文档自绘的图片菜单那样先摘视图。菜单关闭（含窗口销毁）后清掉句柄。
+ * @param {object} host 窗口 host。
+ * @param {string} tabId 触发菜单的标签 id（标记用）。
+ * @param {'selection' | 'editable' | 'terminal'} kind 菜单类别（标记用）。
+ * @param {Electron.MenuItemConstructorOptions[]} template 菜单项。
+ */
+function popupNativeMenu(host, tabId, kind, template) {
+  if (host.window.isDestroyed() || host.owner.isDestroyed()) return
+  closeNativeMenu(host)
+  try {
+    const menu = Menu.buildFromTemplate(template)
+    host.menu = menu
+    menu.popup({
+      window: host.window,
+      callback: () => {
+        if (host.menu === menu) host.menu = undefined
+      },
+    })
+    note({ event: 'native-menu', tabId, kind, items: template.length })
+  } catch (error) {
+    host.menu = undefined
+    console.error('tabs view: native context menu failed', error)
+  }
+}
+
+/**
+ * 对视图执行一个编辑动作；视图可能已在菜单打开期间被销毁，失败只记录。
+ * @param {Electron.WebContents} contents 视图的 webContents。
+ * @param {'cut' | 'copy' | 'paste' | 'selectAll'} action 动作。
+ */
+function runEditAction(contents, action) {
+  try {
+    contents[action]()
+  } catch (error) {
+    console.error(`tabs view: webContents.${action} failed`, error)
+  }
+}
+
+/**
+ * 可编辑控件的原生菜单；`editFlags` 缺省时按可用处理（Electron 通常会给出）。
+ * @param {Electron.WebContents} contents 视图的 webContents。
+ * @param {Electron.ContextMenuParams['editFlags']} flags Electron 的能力标记。
+ * @returns {Electron.MenuItemConstructorOptions[]} 剪切/复制/粘贴/全选。
+ */
+function editableMenuTemplate(contents, flags) {
+  const can = (name) => flags === undefined || flags === null || flags[name] !== false
+  return [
+    { label: MENU_CUT_LABEL, enabled: can('canCut'), click: () => { runEditAction(contents, 'cut') } },
+    { label: MENU_COPY_LABEL, enabled: can('canCopy'), click: () => { runEditAction(contents, 'copy') } },
+    { label: MENU_PASTE_LABEL, enabled: can('canPaste'), click: () => { runEditAction(contents, 'paste') } },
+    { type: 'separator' },
+    { label: MENU_SELECT_ALL_LABEL, enabled: can('canSelectAll'), click: () => { runEditAction(contents, 'selectAll') } },
+  ]
+}
+
+/**
+ * xterm 选区的探测脚本。
+ *
+ * xterm 5/6 的选区是自绘的，Chromium 的原生选区为空，`params.selectionText` 也就拿不到。
+ * xterm 在 `.xterm` 元素上注册了 `copy` 监听，把选区写进事件的 `clipboardData`；这里在
+ * 点击点命中的终端元素上派发一次不冒泡的合成 `copy`，读回同一段文本。只有点击点确实落在
+ * 终端里才探测，避免页面上别处的旧选区误弹菜单。
+ * @param {number} x 点击点 x（视图 CSS 像素）。
+ * @param {number} y 点击点 y（视图 CSS 像素）。
+ * @returns {string} 在视图主 world 里求值的脚本。
+ */
+function selectionProbeSource(x, y) {
+  return `(() => {
+  const selection = window.getSelection();
+  if (selection !== null && String(selection) !== '') return { source: 'native', text: String(selection) };
+  const hit = document.elementFromPoint(${JSON.stringify(Number.isFinite(x) ? x : 0)}, ${JSON.stringify(Number.isFinite(y) ? y : 0)});
+  const terminal = hit !== null && typeof hit.closest === 'function' ? hit.closest('.xterm') : null;
+  if (terminal === null) return { source: 'none', text: '' };
+  try {
+    const data = new DataTransfer();
+    terminal.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, cancelable: true }));
+    return { source: data.getData('text/plain') === '' ? 'none' : 'xterm', text: data.getData('text/plain') };
+  } catch (error) {
+    return { source: 'error', text: '' };
+  }
+})()`
 }
 
 /**
@@ -542,22 +655,78 @@ async function createView(host, request) {
     host.owner.send(`${CHANNEL}notify`, { tabId, payload })
   })
 
-  // 图片右键：只转发图片；坐标换算回渲染页 CSS 像素（bounds 与 zoom 的逆变换），
-  // 渲染页按同一坐标系摆放自绘菜单。取图由渲染页经 `dsh-tabs:execute` 在视图里执行。
+  // 右键分四类：
+  // 1. 图片：保持应用文档自绘菜单（取图与写剪贴板都在渲染页与视图之间完成），坐标换算回
+  //    渲染页 CSS 像素（bounds 与 zoom 的逆变换），渲染页按同一坐标系摆放菜单。
+  // 2. 选区文本：原生「复制」菜单，作用于本视图的 webContents（role 会绑定到窗口页，
+  //    不是子视图，因此显式调用）。
+  // 3. 可编辑控件：原生剪切/复制/粘贴/全选菜单。
+  // 4. 其他：xterm 自绘选区在视图主 world 里探测；有选区才弹原生「复制」，否则不弹。
+  // 原生菜单是 OS 弹层，位于视图之上，所以这几种情况都不卸下视图。
   contents.on('context-menu', (_event, params) => {
-    if (params === null || typeof params !== 'object' || params.mediaType !== 'image') return
-    if (entry.bounds === undefined || host.owner.isDestroyed()) return
+    if (params === null || typeof params !== 'object') return
+    if (params.mediaType === 'image') {
+      if (entry.bounds === undefined || host.owner.isDestroyed()) return
+      const zoom = host.owner.getZoomFactor()
+      const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
+      const x = entry.bounds.x + (Number.isFinite(params.x) ? params.x : 0) / scale
+      const y = entry.bounds.y + (Number.isFinite(params.y) ? params.y : 0) / scale
+      note({ event: 'context-menu', tabId, x: Math.round(x), y: Math.round(y) })
+      host.owner.send(`${CHANNEL}context-menu`, {
+        tabId,
+        params: imageMenuParams(params),
+        x: Math.round(x),
+        y: Math.round(y),
+      })
+      return
+    }
+    if (typeof params.selectionText === 'string' && params.selectionText.length > 0) {
+      popupNativeMenu(host, tabId, 'selection', [{
+        label: MENU_COPY_LABEL,
+        enabled: params.editFlags === undefined || params.editFlags === null || params.editFlags.canCopy !== false,
+        click: () => { runEditAction(contents, 'copy') },
+      }])
+      return
+    }
+    if (params.isEditable === true) {
+      popupNativeMenu(host, tabId, 'editable', editableMenuTemplate(contents, params.editFlags))
+      return
+    }
+    // Chromium 没有选区文本，可能是 xterm 的自绘选区：向页面确认后再弹菜单。
+    // `params.x/y` 是窗口内容坐标（DIP），`elementFromPoint` 用页面 CSS 像素，
+    // 与 bounds 上报一样按主窗口缩放系数换算。
     const zoom = host.owner.getZoomFactor()
     const scale = Number.isFinite(zoom) && zoom > 0 ? zoom : 1
-    const x = entry.bounds.x + (Number.isFinite(params.x) ? params.x : 0) / scale
-    const y = entry.bounds.y + (Number.isFinite(params.y) ? params.y : 0) / scale
-    note({ event: 'context-menu', tabId, x: Math.round(x), y: Math.round(y) })
-    host.owner.send(`${CHANNEL}context-menu`, {
-      tabId,
-      params: imageMenuParams(params),
-      x: Math.round(x),
-      y: Math.round(y),
-    })
+    const cssX = (Number.isFinite(params.x) ? params.x : 0) / scale
+    const cssY = (Number.isFinite(params.y) ? params.y : 0) / scale
+    void contents.executeJavaScript(selectionProbeSource(cssX, cssY), false)
+      .then((found) => {
+        if (host.views.get(tabId) !== entry || contents.isDestroyed()) return
+        if (found === null || typeof found !== 'object') return
+        const text = typeof found.text === 'string' ? found.text : ''
+        if (text === '' || text.length > MAX_TERMINAL_SELECTION_LENGTH) return
+        note({ event: 'terminal-selection', tabId, source: String(found.source), chars: text.length })
+        popupNativeMenu(host, tabId, 'terminal', [{
+          label: MENU_COPY_LABEL,
+          click: () => {
+            try {
+              // Electron builds seen in this shell return a Promise here; a
+              // rejection must not surface as an unhandled rejection.
+              const written = clipboard.writeText(text)
+              if (written !== null && typeof written === 'object' && typeof written.then === 'function') {
+                written.catch((error) => {
+                  console.error('tabs view: clipboard.writeText failed', error)
+                })
+              }
+            } catch (error) {
+              console.error('tabs view: clipboard.writeText failed', error)
+            }
+          },
+        }])
+      })
+      .catch((error) => {
+        note({ event: 'context-menu-probe-failed', tabId, error: message(error) })
+      })
   })
 
   // 兜底：页面在挂载状态下加载完成后再做一次 true→false 跳变。
@@ -734,6 +903,7 @@ function ensureHandlers() {
 function disposeHost(host) {
   if (host.disposed) return
   host.disposed = true
+  closeNativeMenu(host)
   for (const tabId of [...host.views.keys()]) destroyView(host, tabId)
   hosts.delete(host.owner.id)
   note({ event: 'dispose', owner: host.owner.id })
@@ -755,7 +925,7 @@ export function installTabsViews(window, input) {
     const owner = window.webContents
     if (owner === undefined || owner.isDestroyed()) return
     if (hosts.has(owner.id)) return
-    const host = { window, owner, views: new Map(), disposed: false, input }
+    const host = { window, owner, views: new Map(), disposed: false, input, menu: undefined }
     hosts.set(owner.id, host)
     ensureHandlers()
     const dispose = () => { disposeHost(host) }

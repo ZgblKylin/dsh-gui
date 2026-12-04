@@ -27,6 +27,10 @@
  * A native child view is composited above the application document, so the
  * application-document image menu would stay behind it. The layer detaches the
  * covered view while the menu is open and reattaches it once the menu closes.
+ * The same applies to every application-document overlay that drops into the
+ * content area (the tab action menu, the `+` panel, the connection settings
+ * panel): the shell suspends the layer while one is open (`suspend`/`resume`)
+ * and the layer only reattaches the active tab afterwards.
  */
 import type {
   DesktopTabViewsBridge,
@@ -88,6 +92,12 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
   const windowTitle: WindowTitle = createWindowTitle()
   /** The tab whose view the open image menu covers; undefined while no menu hides one. */
   let menuHiddenId: string | undefined
+  /**
+   * Set while an application-document overlay covers the content area. The layer
+   * keeps the active view detached until `resume`; repeated calls are a state
+   * marker, not another hide.
+   */
+  let suspended = false
 
   /** Follow the layer's layout so the native view tracks the placeholder. */
   const observer = typeof ResizeObserver === 'function'
@@ -102,21 +112,11 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
   const imageMenu = createImageContextMenu({
     write: copyImageToClipboard,
     onClosed: (): void => {
-      const hidden = menuHiddenId
       menuHiddenId = undefined
       // Hand focus back to the tab the layer is showing now (the menu's own tab
-      // may have been switched away from while it was open).
-      if (hidden !== undefined && hidden === activeId) {
-        void bridge.show(hidden)
-          .then(() => bridge.focus(hidden))
-          .catch((error: unknown) => {
-            console.warn('[dsh-desktop-tabs] native tab view reveal failed:', error)
-          })
-        return
-      }
-      if (activeId !== undefined) void bridge.focus(activeId).catch((error: unknown) => {
-        console.warn('[dsh-desktop-tabs] native tab view focus failed:', error)
-      })
+      // may have been switched away from while it was open). An overlay that
+      // opened meanwhile keeps the layer suspended; its own `resume` restores.
+      restoreActive()
     },
   })
 
@@ -176,6 +176,12 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
   /** Attach one tab's view and move it onto the placeholder. */
   const reveal = (surface: Surface): void => {
     if (disposed) return
+    // Never attach a view whose placeholder is hidden or that an open overlay,
+    // the image menu, or the shell's own hidden state would cover.
+    if (suspended || menuHiddenId === surface.id || element.hidden || surface.root.hidden) {
+      if (surface.shown) conceal(surface)
+      return
+    }
     surface.shown = true
     void bridge.show(surface.id).catch((error: unknown) => {
       surface.shown = false
@@ -184,9 +190,27 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
     reportBounds(surface)
   }
 
+  /**
+   * Show and focus the active tab's view once nothing covers it: neither an
+   * application-document overlay (`suspend`) nor the image menu.
+   */
+  const restoreActive = (): void => {
+    if (disposed || suspended || menuHiddenId !== undefined) return
+    const id = activeId
+    if (id === undefined) return
+    const surface = surfaces.get(id)
+    if (surface === undefined || !surface.created) return
+    reveal(surface)
+    void bridge.focus(id).catch((error: unknown) => {
+      console.warn('[dsh-desktop-tabs] native tab view focus failed:', error)
+    })
+  }
+
   /** Detach one tab's view while keeping its document alive. */
   const conceal = (surface: Surface): void => {
-    if (!surface.shown && !surface.created) return
+    // `shown` tracks the last successful attach: a created view that is not
+    // shown is already detached, so a second hide would only add IPC noise.
+    if (!surface.shown) return
     surface.shown = false
     void bridge.hide(surface.id).catch((error: unknown) => {
       console.warn('[dsh-desktop-tabs] native tab view hide failed:', error)
@@ -234,6 +258,12 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
     element.hidden = false
     setCover(true)
     applyTitle()
+    if (suspended) {
+      // The overlay keeps covering the content area; the new tab's view waits
+      // for `resume` and then follows the active tab, not the overlay's tab.
+      if (surface !== undefined) conceal(surface)
+      return
+    }
     if (surface?.created === true) reveal(surface)
   }
 
@@ -295,9 +325,7 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
       // the menu is open. `showActive` reattaches whichever tab is active next.
       if (event.tabId === activeId) {
         menuHiddenId = event.tabId
-        void bridge.hide(event.tabId).catch((error: unknown) => {
-          console.warn('[dsh-desktop-tabs] native tab view conceal failed:', error)
-        })
+        conceal(surface)
       }
       imageMenu.open({
         x,
@@ -391,9 +419,22 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
     hide(): void {
       showActive(undefined)
     },
+    suspend(): void {
+      if (disposed || suspended) return
+      suspended = true
+      // The only attached view belongs to the active tab.
+      const surface = activeId === undefined ? undefined : surfaces.get(activeId)
+      if (surface !== undefined) conceal(surface)
+    },
+    resume(): void {
+      if (disposed || !suspended) return
+      suspended = false
+      restoreActive()
+    },
     dispose(): void {
       if (disposed) return
       disposed = true
+      suspended = false
       window.removeEventListener('resize', onWindowResize)
       observer?.disconnect()
       try {

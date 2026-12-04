@@ -69,6 +69,7 @@ import {
   upConnection,
 } from './api.ts'
 import type { DesktopBrowserBridge } from './bridge.ts'
+import { createOverlayGate } from './overlay-gate.ts'
 import { createTabActionMenu, type TabMenuAction, type TabMenuEntry } from './tab-menu.ts'
 import { installStyles, removeStyles } from './styles.ts'
 import {
@@ -164,6 +165,7 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
   let menuOpenRow: HTMLElement | undefined
   const tabMenu = createTabActionMenu({
     closed: (): void => {
+      overlays.set('tab-menu', false)
       menuOpenRow?.removeAttribute(TAB_MENU_OPEN_ATTR)
       menuOpenRow = undefined
     },
@@ -177,10 +179,12 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
     onRemoteHost: loadRemoteWorkspaces,
     onRemoteWorkspace: openRemoteWorkspace,
     onRefreshRemote: refreshRemoteHosts,
+    onVisibilityChange: (open: boolean): void => { overlays.set('panel', open) },
   })
   const config = createConnectionSettings({
     onConfirm: confirmConnection,
     onCancel: () => {},
+    onVisibilityChange: (open: boolean): void => { overlays.set('config', open) },
   })
   panel.setSshHosts([])
   panel.setWslHosts([])
@@ -195,6 +199,17 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
   let wslHosts: readonly WslHost[] = []
   let remoteHosts: readonly RemoteHost[] = []
   let activeId: string | undefined
+  /** The active tab when one of its surfaces is shown; undefined for the local tab. */
+  const remoteActive = (): string | undefined => {
+    const tab = activeId === undefined ? undefined : tabs.find((candidate) => candidate.id === activeId)
+    return tab === undefined || isLocalTab(tab) ? undefined : tab.id
+  }
+  /**
+   * Keeps the native view out of the way while an application-document overlay
+   * drops into the content area (the menu and both panels); the webview layer
+   * ignores it. Defined after `activeId` because its callbacks read it live.
+   */
+  const overlays = createOverlayGate(view, remoteActive)
   /** Bumped per connection attempt; a tab's entry invalidates its older attempt. */
   let attemptSeq = 0
   /** Current attempt number per tab; absent means no attempt is trusted. */
@@ -247,10 +262,12 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
     const hidden = menu === undefined || tabs.length === 0
     strip.hidden = hidden
     if (hidden) {
+      // Hide the covered view first: closing an overlay below would otherwise
+      // reattach it for a frame just before this hide.
+      view.hide()
       tabMenu.close()
       panel.close()
       config.close()
-      view.hide()
     }
   }
 
@@ -391,6 +408,7 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
       select: (action) => { runMenuAction(tab, action) },
     })
     if (tabMenu.element === undefined) return
+    overlays.set('tab-menu', true)
     menuOpenRow = slot
     slot.setAttribute(TAB_MENU_OPEN_ATTR, '')
   }
@@ -505,14 +523,20 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
   async function activate(id: string | undefined): Promise<void> {
     const tab = tabs.find((candidate) => candidate.id === id)
     if (tab === undefined) return
-    tabMenu.close()
     activeId = tab.id
     markActive()
+    // The gate must see the new active tab before `view.activate` reveals it, so
+    // an overlay that is still open never lets the view flash above it.
+    overlays.sync()
     if (isLocalTab(tab)) {
       view.hide()
+      tabMenu.close()
       return
     }
     view.activate(tab.id)
+    // The layer now follows the new tab; closing the menu here lets its close
+    // callback resume that same tab instead of the one it was opened on.
+    tabMenu.close()
     if (tab.url !== undefined) {
       // An addressed tab is never reconnected: its retained guest is the tab.
       if (!view.hasGuest(tab.id)) view.show(tab.id, targetOf(tab, tab.url))
@@ -923,10 +947,12 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
     document.removeEventListener('pointerdown', onPointerDownOutside, true)
     document.removeEventListener('keydown', onEscapeKey, true)
     window.removeEventListener('resize', measure)
+    // Dispose the view layer first: closing an overlay below reports its closed
+    // state through the gate, and a disposed layer ignores that resume.
+    view.dispose()
     tabMenu.dispose()
     config.dispose()
     panel.dispose()
-    view.dispose()
     strip.remove()
     removeStyles()
   }

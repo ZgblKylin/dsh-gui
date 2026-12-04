@@ -255,6 +255,32 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   写剪贴板。子视图合成在应用文档之上，菜单若压在视图下面会被挡住，因此菜单打开时先
   `dsh-tabs:hide` 卸下被覆盖的视图，关闭时重新 `dsh-tabs:show` 并经 `dsh-tabs:focus`
   把焦点交还当前标签的视图。
+- **文本 / 可编辑 / 终端右键菜单**：同一个 `context-menu` 监听在主进程弹原生菜单；原生菜单
+  是 OS 层弹窗，位于所有 web 内容之上，所以这几种菜单**不需要**卸下视图。判定顺序与矩阵：
+
+  | 命中条件 | 菜单 | 复制/编辑动作 |
+  |---|---|---|
+  | `params.mediaType === 'image'` | 应用文档自绘「复制图片」（保持原行为） | 渲染页取图并写剪贴板 |
+  | `params.selectionText` 非空 | 原生「复制」 | `webContents.copy()`（显式绑定本视图，不依赖窗口焦点） |
+  | `params.isEditable` | 原生「剪切 / 复制 / 粘贴 / 全选」 | `webContents.cut/copy/paste/selectAll()`，按 `editFlags` 置灰 |
+  | 点击点落在 `.xterm` 内且探测到选区 | 原生「复制」 | 菜单项直接 `clipboard.writeText(选中文本)` |
+  | 其他 | 不弹菜单（与 `<webview>` 路径一致） | — |
+
+  xterm 5/6 的选区是自绘的，`window.getSelection()` 通常为空；部分 Electron/xterm 组合仍会把
+  终端选区带进 `params.selectionText`（本机 Electron 44.11.5 + xterm 6 实测如此），此时走上面
+  的「复制」分支，`webContents.copy()` 由 xterm 在 `.xterm` 上注册的 `copy` 监听处理。若拿不到
+  `selectionText`，主进程在点击点命中的 `.xterm` 元素上派发一次不冒泡的合成 `copy` 事件，读回
+  xterm 自己写进 `clipboardData` 的选区后才弹「复制」，菜单项直接写系统剪贴板。点击点不在终端里
+  时不做探测，避免页面上别处的旧选区误弹。结果是普通文本选区走 Chromium 的原生复制，终端选区
+  走同一份选中文本写系统剪贴板。
+- **应用文档浮层的遮挡**：子视图合成在应用文档之上，标签条的下拉菜单、`+` 连接面板与连接
+  设置面板都会从标题条伸进内容区，被视图盖住。视图层的 `RemoteView` 因此提供
+  `suspend(id)` / `resume(id)`：`tabs.ts` 用一个具名集合记录所有打开中的应用文档浮层，第一个
+  浮层打开时 suspend、最后一个关闭时 resume（重叠浮层只跨一次边界）；native 实现把 suspend
+  当作状态标记（重复调用不会重复卸下），resume 时按**当前活跃标签**重新 `dsh-tabs:show` 并
+  `dsh-tabs:focus`，不会把视图挂到浮层所属的旧标签上。浮层打开期间切换标签只更新活跃标签，
+  视图保持卸下，resume 时挂载切换后的标签。`<webview>` 实现是 no-op：自绘浮层本来就在 guest
+  之上。图片菜单的卸下/恢复与浮层门共用这条恢复路径，两者同时占用时以最后关闭者为准。
 - **桌面快捷键输入路由**：构建期补丁给 `keyboard.ts` 增加
   `attachNativeGuest(window, guest, name)`，内部仍走 `attachInput`：在视图的
   `before-input-event` 上按现有绑定集合匹配，命中应用级快捷键时 `preventDefault()` 并以
@@ -263,6 +289,11 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   `installTabsViews` 的第二个参数传入。没有为 native 视图另造绑定表或第二套按键语义。
   限制：转发按主框架上下文分发，命令看到的 `target` 是应用文档当前焦点而非远端页内元素；
   固定键（如 `Esc`）不进入 `attachInput` 的绑定集合，仍由远端页面自己处理。
+
+验证方式：`desktop/tabs-view/main.mjs` 是运行时按 `DSH_TABS_VIEW_MODULE` 动态导入的 `.mjs`，
+不在插件的 TypeScript 测试范围内，也没有测试运行器；它的改动以静态审查加实机验证（主进程
+inspector 驱动、原生菜单截图、`clipboard.readText()` 回读）为准。客户端一侧的浮层门、
+`suspend`/`resume` 状态标记、切换标签与 dispose 清理由 `tests/native-view.spec.ts` 覆盖。
 
 ## 远端权限转接（通知 / 剪贴板）
 
@@ -417,10 +448,14 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
   主窗口标题跟随主文档 `document.title`。若外壳改为自行管理窗口标题（例如 `preventDefault`），
   本插件便无法再影响窗口标题（标签页内行为不受影响）。远程标题**原样使用**，不截断、不拼接
   标签名；空/纯空白标题按本机标题处理。后台标签的标题更新只会被记录，等它再次激活才应用。
-- 远端右键菜单只处理 `mediaType === 'image'`：图片以外的右键（文本、链接、可编辑控件）仍没有
-  应用菜单（Electron 不给 guest 默认菜单），维持桌面外壳的现状。
-- native 路径的图片菜单打开期间会卸下被覆盖的视图（子视图在应用文档之上，否则菜单不可见也
-  点不到），远端页面短暂不可见；关闭菜单重新挂载时走既有的延迟 reveal，可能有短暂空帧。
+- 右键菜单按载体不同：`<webview>` 路径仍只处理 `mediaType === 'image'`（其他右键没有应用
+  菜单）；native 路径额外提供文本/可编辑/终端原生菜单（见「native 视图的转接与输入路由」的
+  矩阵），链接、空白区域与其他媒体类型不弹菜单。原生菜单项文案固定为中文，不跟随后壳的界面
+  语言（主进程模块拿不到桌面的 locale 消息表）。
+- native 路径的图片菜单仍是应用文档自绘菜单，打开期间会卸下被覆盖的视图（子视图在应用文档
+  之上，否则菜单不可见也点不到），远端页面短暂不可见；关闭菜单重新挂载时走既有的延迟
+  reveal，可能有短暂空帧。标签条菜单、`+` 面板与连接设置面板打开期间同理（视图被 suspend），
+  面板背后显示的是图层的不透明占位底色，而不是被盖住的远端页面。
 - 「复制图片」是 canvas 重编码得到的 PNG 位图：动图只取当前帧，EXIF/色彩配置等原始格式信息
   丢失（透明通道保留），超大图还受 Chromium 的 canvas 尺寸上限约束。
 - 取图依赖 guest 页面的 image 元素：命中 `elementFromPoint` 或 `document.images` 的
@@ -646,12 +681,14 @@ npm run build:desktop -- --plugins-only   # 装进 <runtime-root>/.dsh/profiles/
 （host 半的会话脚本、重启顺序与路由、本地隧道端口的推导/顺延/回退）、`wsl.test.mjs`（WSL 传输层：输出解码、发行版列表解析、端口探测
 脚本、启动失败分类、错误码诊断、脚本通道清洗）、`panel.spec.ts`（双壳共用控件：`+` 面板三组、
 连接方式前缀、WSL 主机行、搜索筛选与折叠、行内编辑/删除、配置面板账号字段与 draft、预设与
-确认取消、失败文案在面板内可见）、`tab-menu.spec.ts`（标签操作菜单：三项与图标、禁用项、选中/关闭、
+确认取消、失败文案在面板内可见、两面板的可见性回调只报一次开/关）、`tab-menu.spec.ts`（标签操作菜单：三项与图标、禁用项、选中/关闭、
 定位夹取、键盘导航与 Esc 焦点归还）、`view-retention.spec.ts`（切换保留、刷新卸载、租约与轮询
 释放、窗口标题跟随活跃标签与恢复）、`window-title.spec.ts`（窗口标题状态机：采样、接管期间
 写回、远程切换不重采样、恢复与 dispose）、`clipboard-relay.spec.ts`、`notify-relay.spec.ts`
 与 `image-menu.spec.ts`（远端图片右键菜单：取图脚本、菜单定位与关闭、复制、失败文案、视图层
-`context-menu` 接线）、`guest-storage.spec.ts`（远端标签 localStorage 快照：只写回缺失键、
+`context-menu` 接线）、`native-view.spec.ts`（native 视图层：通知与图片菜单中继、浮层门的
+引用计数与切换标签、`suspend`/`resume` 状态标记与 dispose 清理）、`guest-storage.spec.ts`
+（远端标签 localStorage 快照：只写回缺失键、
 保存与恢复往返、256 KiB 上限与诊断、sessionStorage 标记阻止二次重载、端口变化仍恢复、
 跨 host 不迁移、周期保存与单飞写入、拆除前冲存的成功/失败/超时、按标签删除）、
 `remote-tab-supervisor.spec.ts`（远程标签子进程生命周期：就绪握手、超时、异常退出、
