@@ -50,6 +50,13 @@
  * 只有 `setBackgroundThrottling(false)` 的 true→false 跳变会触发内部 `WasShown`，
  * 因此 `showView()` 在挂载后关闭节流、`hideView()` 在摘除后恢复；代价是显示期间该
  * 视图的后台定时器不节流，隐藏期间已恢复节流。
+ *
+ * 隐藏期间静音：`hideView()` 摘除视图后把 webContents 的音频静音，`showView()` 重新
+ * 挂载后解除，后台标签不会继续出声。环境变量 `DSH_TABS_VIEW_FREEZE === '1'` 时，隐藏
+ * 500 ms 后还会把页面生命周期置为 `frozen`（`Page.setWebLifecycleState`），显示前恢复
+ * `active`。冻结只由 `hideView()` 触发：切走标签同样是一次 `hide`，所以该开关开启时后台
+ * 标签也会被冻结，代价是冻结期间该标签的通知、流式输出与 IM 消息延迟到切回后才出现。
+ * 未设置该变量时只多出静音，不触碰调试器。
  */
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -85,6 +92,15 @@ const MAX_TERMINAL_SELECTION_LENGTH = 1024 * 1024
  * 同一 tick 内调用只会让渲染页变成 visible，合成器不会把新视图放上屏。
  */
 const REVEAL_DELAY_MS = 50
+/** `DSH_TABS_VIEW_FREEZE=1` 时才在隐藏后冻结页面；默认关闭，只保留静音。 */
+const FREEZE_ENABLED = process.env.DSH_TABS_VIEW_FREEZE === '1'
+/**
+ * 隐藏后多久仍处于隐藏才冻结。防抖窗口内的重新显示会取消这次冻结；切走标签也是一次
+ * `hide`，所以后台标签同样在 500 ms 后被冻结。
+ */
+const FREEZE_DELAY_MS = 500
+/** 冻结/解冻使用的 DevTools 协议版本。 */
+const DEBUGGER_PROTOCOL_VERSION = '1.3'
 /** 已安装视图的主窗口：webContents id → host。 */
 const hosts = new Map()
 /** 已配置安全策略的分区名，避免重复注册 `will-download` 监听。 */
@@ -272,13 +288,141 @@ function scheduleRevealCommit(entry, reason) {
 }
 
 /**
+ * 清掉隐藏后待执行的冻结定时器；显示或销毁时调用。
+ * @param {object} entry 视图条目。
+ */
+function cancelFreeze(entry) {
+  if (entry.freezeTimer === undefined) return
+  clearTimeout(entry.freezeTimer)
+  entry.freezeTimer = undefined
+}
+
+/**
+ * 设置视图静音并记录读回的状态。
+ *
+ * 静音失败不能影响隐藏/显示，因此异常与读回失败都只记录；标记里带 `muted` 读回值。
+ * @param {object} entry 视图条目。
+ * @param {boolean} muted 是否静音。
+ */
+function setViewMuted(entry, muted) {
+  try {
+    const contents = entry.view.webContents
+    if (contents.isDestroyed()) return
+    contents.setAudioMuted(muted)
+    note({ event: muted ? 'mute' : 'unmute', tabId: entry.tabId, muted: contents.isAudioMuted() })
+  } catch (error) {
+    note({ event: muted ? 'mute-failed' : 'unmute-failed', tabId: entry.tabId, error: message(error) })
+    console.error(`tabs view: setAudioMuted(${muted}) failed`, error)
+  }
+}
+
+/** @returns 本模块（或页面自己）的调试器是否已 attach。 */
+function debuggerAttached(entry) {
+  try {
+    const contents = entry.view.webContents
+    return !contents.isDestroyed() && contents.debugger.isAttached()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * 把已隐藏的视图页面冻结，停掉它的定时器与渲染输出。
+ *
+ * 先 attach 调试器（已 attach 就复用），再发送 `Page.setWebLifecycleState`。冻结是异步
+ * 命令：往返期间视图被重新显示时，`showView()` 已经发出 `active`，这里不再补记 `frozen`。
+ * 失败只写控制台与 `freeze-failed` 标记，不向调用方抛出。
+ * @param {object} entry 视图条目。
+ */
+function freezeView(entry) {
+  if (entry.destroying || entry.frozen || !entry.hidden) return
+  const contents = entry.view.webContents
+  if (contents.isDestroyed()) return
+  const debuggerSession = contents.debugger
+  try {
+    if (!debuggerSession.isAttached()) debuggerSession.attach(DEBUGGER_PROTOCOL_VERSION)
+  } catch (error) {
+    note({ event: 'freeze-failed', tabId: entry.tabId, error: message(error) })
+    console.error('tabs view: debugger attach for freeze failed', error)
+    return
+  }
+  void debuggerSession.sendCommand('Page.setWebLifecycleState', { state: 'frozen' })
+    .then(() => {
+      if (entry.destroying || !entry.hidden || contents.isDestroyed()) return
+      entry.frozen = true
+      note({ event: 'freeze', tabId: entry.tabId })
+    })
+    .catch((error) => {
+      note({ event: 'freeze-failed', tabId: entry.tabId, error: message(error) })
+      console.error('tabs view: freeze failed', error)
+    })
+}
+
+/**
+ * 解冻视图：把页面生命周期恢复为 `active`，失败重试一次。
+ *
+ * 不管结果如何都会清掉 `frozen` 标记；调试器保持 attach，供下一次隐藏复用，销毁视图时
+ * 才 detach。失败只在最终重试后记录，显示流程照常继续。
+ * @param {object} entry 视图条目。
+ * @returns {Promise<boolean>} 是否成功恢复。
+ */
+async function unfreezeView(entry) {
+  const contents = entry.view.webContents
+  if (contents.isDestroyed()) {
+    entry.frozen = false
+    return false
+  }
+  const debuggerSession = contents.debugger
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      if (!debuggerSession.isAttached()) debuggerSession.attach(DEBUGGER_PROTOCOL_VERSION)
+      await debuggerSession.sendCommand('Page.setWebLifecycleState', { state: 'active' })
+      entry.frozen = false
+      note({ event: 'unfreeze', tabId: entry.tabId })
+      return true
+    } catch (error) {
+      if (attempt === 2) {
+        note({ event: 'unfreeze-failed', tabId: entry.tabId, error: message(error) })
+        console.error('tabs view: unfreeze failed', error)
+      }
+    }
+  }
+  entry.frozen = false
+  return false
+}
+
+/**
+ * 安排隐藏后的冻结：{@link FREEZE_DELAY_MS} 到点仍处于隐藏（`entry.attached === false`
+ * 且 `entry.hidden === true`）才真正冻结。重复隐藏会重置防抖窗口。
+ * @param {object} entry 视图条目。
+ */
+function scheduleFreeze(entry) {
+  if (!FREEZE_ENABLED || entry.destroying) return
+  cancelFreeze(entry)
+  entry.freezeTimer = setTimeout(() => {
+    entry.freezeTimer = undefined
+    if (entry.attached || !entry.hidden || entry.destroying) return
+    freezeView(entry)
+  }, FREEZE_DELAY_MS)
+}
+
+/**
  * 把一个标签视图挂到窗口内容视图；已挂载时只重算 bounds。
+ *
+ * 冻结开启时先恢复页面生命周期再挂载：冻结的页面即使重新挂上也不会渲染，必须等
+ * `Page.setWebLifecycleState: active` 往返完成。挂载完成后解除静音。
  * @param {object} host 窗口 host。
  * @param {string} tabId 标签 id。
  */
-function showView(host, tabId) {
+async function showView(host, tabId) {
   const entry = host.views.get(tabId)
   if (entry === undefined || host.window.isDestroyed() || entry.view.webContents.isDestroyed()) return
+  entry.hidden = false
+  cancelFreeze(entry)
+  if (FREEZE_ENABLED && (entry.frozen || debuggerAttached(entry))) await unfreezeView(entry)
+  // 解冻是异步命令，期间可能又收到 hide/destroy：此时不再挂载，避免把隐藏视图放上屏。
+  if (entry.hidden || entry.destroying || host.views.get(tabId) !== entry) return
+  if (host.window.isDestroyed() || entry.view.webContents.isDestroyed()) return
   if (!entry.attached) {
     try {
       host.window.contentView.addChildView(entry.view)
@@ -295,6 +439,7 @@ function showView(host, tabId) {
   } catch (error) {
     console.error('tabs view: focus failed', error)
   }
+  setViewMuted(entry, false)
 }
 
 /**
@@ -304,26 +449,31 @@ function showView(host, tabId) {
  */
 function hideView(host, tabId) {
   const entry = host.views.get(tabId)
-  if (entry === undefined || !entry.attached) return
-  entry.attached = false
-  if (entry.revealTimer !== undefined) {
-    clearTimeout(entry.revealTimer)
-    entry.revealTimer = undefined
-  }
-  try {
-    host.window.contentView.removeChildView(entry.view)
-  } catch (error) {
-    console.error('tabs view: removeChildView failed', error)
-  }
-  // 隐藏期间恢复节流，下次 show 再关闭，形成新的 true→false 跳变。
-  try {
-    if (!entry.view.webContents.isDestroyed()) {
-      entry.view.webContents.setBackgroundThrottling(true)
-      entry.throttled = true
+  if (entry === undefined) return
+  entry.hidden = true
+  if (entry.attached) {
+    entry.attached = false
+    if (entry.revealTimer !== undefined) {
+      clearTimeout(entry.revealTimer)
+      entry.revealTimer = undefined
     }
-  } catch (error) {
-    console.error('tabs view: setBackgroundThrottling(true) failed', error)
+    try {
+      host.window.contentView.removeChildView(entry.view)
+    } catch (error) {
+      console.error('tabs view: removeChildView failed', error)
+    }
+    // 隐藏期间恢复节流，下次 show 再关闭，形成新的 true→false 跳变。
+    try {
+      if (!entry.view.webContents.isDestroyed()) {
+        entry.view.webContents.setBackgroundThrottling(true)
+        entry.throttled = true
+      }
+    } catch (error) {
+      console.error('tabs view: setBackgroundThrottling(true) failed', error)
+    }
   }
+  setViewMuted(entry, true)
+  scheduleFreeze(entry)
 }
 
 /**
@@ -357,6 +507,9 @@ function applyBounds(host, entry) {
 function destroyView(host, tabId) {
   const entry = host.views.get(tabId)
   if (entry === undefined) return
+  entry.destroying = true
+  entry.hidden = true
+  cancelFreeze(entry)
   // A native context menu outlives its trigger only until the next gesture; a
   // view that is being destroyed can no longer serve its edit actions.
   closeNativeMenu(host)
@@ -371,6 +524,16 @@ function destroyView(host, tabId) {
     entry.detachInput = undefined
   }
   clipboardOrigins.delete(entry.partition)
+  // 冻结用的调试器必须在本视图关闭前 detach，否则会一直挂在该 webContents 上。
+  if (FREEZE_ENABLED) {
+    try {
+      if (!entry.view.webContents.isDestroyed() && entry.view.webContents.debugger.isAttached()) {
+        entry.view.webContents.debugger.detach()
+      }
+    } catch (error) {
+      console.error('tabs view: debugger detach failed', error)
+    }
+  }
   try {
     if (!entry.view.webContents.isDestroyed()) entry.view.webContents.close()
   } catch (error) {
@@ -602,6 +765,10 @@ async function createView(host, request) {
     session: browserSession,
     partition,
     attached: false,
+    hidden: true,
+    frozen: false,
+    freezeTimer: undefined,
+    destroying: false,
     bounds: undefined,
     tabId,
     throttled: true,
@@ -830,7 +997,9 @@ function handleViewAction(event, tabId, action) {
     if (typeof tabId !== 'string' || tabId === '') return
     if (action === 'show') {
       note({ event: 'show', tabId })
-      showView(host, tabId)
+      void showView(host, tabId).catch((error) => {
+        console.error('tabs view: show failed', error)
+      })
       return
     }
     if (action === 'hide') {

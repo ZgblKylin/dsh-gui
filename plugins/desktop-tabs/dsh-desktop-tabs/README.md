@@ -211,6 +211,11 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   用主窗口 `webContents.getZoomFactor()` 换算成窗口内容坐标后 `view.setBounds`。只有前台
   标签的视图挂到窗口；后台标签的视图保留但会 `removeChildView`，文档继续运行。系统标题条
   区域由占位容器的 `padding-top` 让出，视图不覆盖标题条。
+- **隐藏期间静音与可选冻结**：视图被 `hide` 摘除后立刻 `setAudioMuted(true)`，重新 `show`
+  时恢复 `false`，后台标签不会继续出声。设置 `DSH_TABS_VIEW_FREEZE=1` 时，隐藏 500 ms 后
+  主进程用调试器把该视图的页面生命周期置为 `frozen`，显示前恢复 `active` 并解冻；切换标签
+  同样走 `hide`，所以该开关开启时后台标签也会被冻结，代价是冻结期间该标签的通知、流式输出
+  与 IM 消息延迟到切回后才出现（默认关闭，行为与只加静音时一致）。
 - **安全**：视图会话以 `browser-guests.ts:141-154` 为基线：拒绝权限与设备权限、拒绝显示
   媒体、禁止下载、只放行 http(s)/ws(s)、拒绝带凭据的 URL。唯一例外是剪贴板：
   `clipboard-sanitized-write` 与 `clipboard-read` 只对**该标签自己的加载 origin** 放行，
