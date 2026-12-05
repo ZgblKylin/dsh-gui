@@ -51,12 +51,18 @@
  * 因此 `showView()` 在挂载后关闭节流、`hideView()` 在摘除后恢复；代价是显示期间该
  * 视图的后台定时器不节流，隐藏期间已恢复节流。
  *
+ * 跨应用后台：显示中的视图关掉节流后，Chromium 对最小化/隐藏窗口的自动降频也会失效。
+ * 本模块监听宿主窗口的 `blur`/`focus`/`minimize`/`restore`/`hide`/`show`/`closed`，
+ * 防抖维护窗口状态：最小化或隐藏 200 ms 后把显示中的视图恢复到默认节流，窗口恢复可见
+ * 后再做一次 true→false 跳变并聚焦，保证重新 `WasShown`；失焦但仍可见的窗口不降频。
+ * 窗口事件只处理已挂载（`attached === true`）的视图，不把已 `hide` 的标签挂回来。
+ *
  * 隐藏期间静音：`hideView()` 摘除视图后把 webContents 的音频静音，`showView()` 重新
  * 挂载后解除，后台标签不会继续出声。环境变量 `DSH_TABS_VIEW_FREEZE === '1'` 时，隐藏
  * 500 ms 后还会把页面生命周期置为 `frozen`（`Page.setWebLifecycleState`），显示前恢复
  * `active`。冻结只由 `hideView()` 触发：切走标签同样是一次 `hide`，所以该开关开启时后台
  * 标签也会被冻结，代价是冻结期间该标签的通知、流式输出与 IM 消息延迟到切回后才出现。
- * 未设置该变量时只多出静音，不触碰调试器。
+ * 窗口最小化/隐藏不会触发冻结。未设置该变量时只多出静音，不触碰调试器。
  */
 import { appendFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
@@ -92,6 +98,13 @@ const MAX_TERMINAL_SELECTION_LENGTH = 1024 * 1024
  * 同一 tick 内调用只会让渲染页变成 visible，合成器不会把新视图放上屏。
  */
 const REVEAL_DELAY_MS = 50
+/**
+ * 窗口最小化/隐藏后多久把状态应用到视图。150–300 ms 内既躲开快速 alt-tab 的来回跳变，
+ * 又不会让回到前台后的重绘有可感知的延迟。
+ */
+const WINDOW_ACTIVITY_DEBOUNCE_MS = 200
+/** 触发窗口状态换算的宿主窗口事件；`closed` 也走同一入口做清理。 */
+const WINDOW_ACTIVITY_EVENTS = ['blur', 'focus', 'minimize', 'restore', 'hide', 'show', 'closed']
 /** `DSH_TABS_VIEW_FREEZE=1` 时才在隐藏后冻结页面；默认关闭，只保留静音。 */
 const FREEZE_ENABLED = process.env.DSH_TABS_VIEW_FREEZE === '1'
 /**
@@ -219,6 +232,38 @@ function message(error) {
 }
 
 /**
+ * 读取宿主窗口的可见/最小化/焦点状态。
+ *
+ * `background` 只覆盖已销毁、不可见与最小化：这些状态下 Chromium 会把页面标成 hidden，
+ * 默认节流应当重新接管。失焦但仍可见的窗口归为 `visible-unfocused`，与 `foreground`
+ * 一样保持全速——用户能看到的窗口就应该继续渲染。
+ * @param {Electron.BrowserWindow} window 宿主窗口。
+ * @returns {{ state: 'foreground' | 'visible-unfocused' | 'background', focused: boolean, visible: boolean, minimized: boolean }}
+ */
+function windowSnapshot(window) {
+  const fields = { focused: false, visible: false, minimized: true }
+  try {
+    if (window.isDestroyed()) return { ...fields, state: 'background' }
+    fields.visible = window.isVisible() === true
+    fields.minimized = window.isMinimized() === true
+    fields.focused = window.isFocused() === true
+    if (!fields.visible || fields.minimized) return { ...fields, state: 'background' }
+    return { ...fields, state: fields.focused ? 'foreground' : 'visible-unfocused' }
+  } catch {
+    return { ...fields, state: 'background' }
+  }
+}
+
+/**
+ * 宿主窗口的当前状态（{@link windowSnapshot} 的简写）。
+ * @param {Electron.BrowserWindow} window 宿主窗口。
+ * @returns {'foreground' | 'visible-unfocused' | 'background'} 窗口状态。
+ */
+function windowActivity(window) {
+  return windowSnapshot(window).state
+}
+
+/**
  * 取得 IPC 事件所属窗口的 host。只接受该窗口的主框架，子框架与其它窗口一律拒绝。
  * @param {Electron.IpcMainInvokeEvent} event IPC 事件。
  * @returns {object} 该窗口的 host。
@@ -243,10 +288,16 @@ function hostOf(event) {
  * 新视图放上屏。因此先关闭一次节流让页面可见，再延迟 {@link REVEAL_DELAY_MS} 做一次
  * 新的 true→false 跳变。挂载前调用无效，重挂后要重新跳变；当前已是 false 时直接返回。
  *
+ * @param {object} host 窗口 host。
  * @param {object} entry 视图条目。
  * @param {string} reason 触发来源，写入标记文件。
  */
-function revealView(entry, reason) {
+function revealView(host, entry, reason) {
+  if (windowActivity(host.window) === 'background') {
+    // 窗口不可见时不做跳变：保持 Chromium 默认节流，等窗口恢复可见后再跳。
+    throttleViewForWindow(host, entry, reason)
+    return
+  }
   if (entry.throttled === false) return
   const contents = entry.view.webContents
   if (contents.isDestroyed() || !entry.attached) return
@@ -258,24 +309,30 @@ function revealView(entry, reason) {
     console.error('tabs view: setBackgroundThrottling(false) failed', error)
     return
   }
-  scheduleRevealCommit(entry, reason)
+  scheduleRevealCommit(host, entry, reason)
 }
 
 /**
  * 在下一帧提交一次新的 true→false 跳变，让合成器真正显示挂载后的视图。
  *
- * 同一标签的重复提交合并为一个定时器；视图隐藏或销毁时由 `hideView` 清除。
+ * 同一标签的重复提交合并为一个定时器；视图隐藏或销毁时由 `hideView` 清除。定时器到点时
+ * 窗口已最小化/隐藏则不做跳变，改为恢复默认节流，避免定时器在窗口不可见期间把节流关掉。
  *
+ * @param {object} host 窗口 host。
  * @param {object} entry 视图条目。
  * @param {string} reason 触发来源，写入标记文件。
  */
-function scheduleRevealCommit(entry, reason) {
+function scheduleRevealCommit(host, entry, reason) {
   if (entry.revealTimer !== undefined) clearTimeout(entry.revealTimer)
   entry.revealTimer = setTimeout(() => {
     entry.revealTimer = undefined
     if (!entry.attached) return
     const contents = entry.view.webContents
     if (contents.isDestroyed()) return
+    if (windowActivity(host.window) === 'background') {
+      throttleViewForWindow(host, entry, reason)
+      return
+    }
     try {
       contents.setBackgroundThrottling(true)
       contents.setBackgroundThrottling(false)
@@ -285,6 +342,121 @@ function scheduleRevealCommit(entry, reason) {
       console.error('tabs view: reveal commit failed', error)
     }
   }, REVEAL_DELAY_MS)
+}
+
+/**
+ * 当前挂载到窗口的视图。
+ *
+ * 窗口事件只处理这些视图：已 `hide` 的标签由 `hideView()` 自己恢复节流，窗口事件既不能
+ * 把它们重新挂上，也不能替它们做跳变。
+ * @param {object} host 窗口 host。
+ * @returns {object[]} 已挂载且未销毁的视图条目。
+ */
+function displayedEntries(host) {
+  const entries = []
+  for (const entry of host.views.values()) {
+    if (!entry.attached || entry.destroying) continue
+    if (entry.view.webContents.isDestroyed()) continue
+    entries.push(entry)
+  }
+  return entries
+}
+
+/**
+ * 让显示中的视图回到 Chromium 的自动降频（窗口最小化/隐藏时）。
+ *
+ * 同一状态重复调用为空操作：`entry.throttled` 已是 true 时不再写标记。尚未提交的 reveal
+ * 跳变会被取消，否则它会在窗口不可见时把节流重新关掉。
+ * @param {object} host 窗口 host。
+ * @param {object} entry 视图条目。
+ * @param {string} reason 触发来源，写入标记文件。
+ */
+function throttleViewForWindow(host, entry, reason) {
+  if (entry.throttled === true) return
+  const contents = entry.view.webContents
+  if (contents.isDestroyed()) return
+  if (entry.revealTimer !== undefined) {
+    clearTimeout(entry.revealTimer)
+    entry.revealTimer = undefined
+  }
+  try {
+    contents.setBackgroundThrottling(true)
+    entry.throttled = true
+    note({ event: 'window-background', tabId: entry.tabId, reason })
+  } catch (error) {
+    note({ event: 'window-background-failed', tabId: entry.tabId, reason, error: message(error) })
+    console.error('tabs view: setBackgroundThrottling(true) for window failed', error)
+  }
+}
+
+/**
+ * 窗口恢复可见后把显示中的视图恢复全速并触发重绘。
+ *
+ * 复用 {@link revealView} 的 true→false 跳变：先 `setBackgroundThrottling(false)`，下一帧
+ * 再 true→false 提交一次，确保视图重新 `WasShown`。焦点只在窗口不再处于 background 时交给
+ * 视图，避免把输入焦点送进最小化窗口。
+ * @param {object} host 窗口 host。
+ * @param {object} entry 视图条目。
+ * @param {string} reason 触发来源，写入标记文件。
+ */
+function resumeViewForWindow(host, entry, reason) {
+  const contents = entry.view.webContents
+  if (contents.isDestroyed()) return
+  note({ event: 'window-foreground', tabId: entry.tabId, reason })
+  revealView(host, entry, reason)
+  if (windowActivity(host.window) === 'background') return
+  try {
+    contents.focus()
+  } catch (error) {
+    console.error('tabs view: focus after window restore failed', error)
+  }
+}
+
+/**
+ * 把窗口事件算出的状态应用到显示中的视图。
+ *
+ * 先读取窗口状态再取视图：最小化/隐藏时对显示中的视图恢复默认节流；从 background 回到
+ * 可见（包括恢复后仍失焦）时做跳变恢复；`foreground` 与 `visible-unfocused` 之间切换不触碰
+ * 视图——失焦但仍可见的窗口保持全速。重复状态不处理，快速切换由防抖合并。
+ * @param {object} host 窗口 host。
+ * @param {string} reason 触发来源，写入标记文件。
+ */
+function applyWindowActivity(host, reason) {
+  if (host.disposed) return
+  const snapshot = windowSnapshot(host.window)
+  if (snapshot.state === host.activity) return
+  const previous = host.activity
+  host.activity = snapshot.state
+  note({
+    event: 'window-activity',
+    state: snapshot.state,
+    focused: snapshot.focused,
+    visible: snapshot.visible,
+    minimized: snapshot.minimized,
+    reason,
+  })
+  if (snapshot.state === 'background') {
+    for (const entry of displayedEntries(host)) throttleViewForWindow(host, entry, reason)
+    return
+  }
+  if (previous !== 'background') return
+  for (const entry of displayedEntries(host)) resumeViewForWindow(host, entry, reason)
+}
+
+/**
+ * 防抖处理宿主窗口事件：快速 alt-tab 只在最后一次事件
+ * {@link WINDOW_ACTIVITY_DEBOUNCE_MS} 毫秒后应用一次状态。
+ * @param {object} host 窗口 host。
+ * @param {string} event 窗口事件名。
+ */
+function scheduleWindowActivity(host, event) {
+  if (host.disposed) return
+  host.activityEvent = event
+  if (host.activityTimer !== undefined) clearTimeout(host.activityTimer)
+  host.activityTimer = setTimeout(() => {
+    host.activityTimer = undefined
+    applyWindowActivity(host, host.activityEvent ?? event)
+  }, WINDOW_ACTIVITY_DEBOUNCE_MS)
 }
 
 /**
@@ -433,11 +605,13 @@ async function showView(host, tabId) {
     }
   }
   applyBounds(host, entry)
-  revealView(entry, 'show')
-  try {
-    entry.view.webContents.focus()
-  } catch (error) {
-    console.error('tabs view: focus failed', error)
+  revealView(host, entry, 'show')
+  if (windowActivity(host.window) !== 'background') {
+    try {
+      entry.view.webContents.focus()
+    } catch (error) {
+      console.error('tabs view: focus failed', error)
+    }
   }
   setViewMuted(entry, false)
 }
@@ -902,7 +1076,7 @@ async function createView(host, request) {
     if (!entry.attached || entry.fallbackRevealDone || contents.isDestroyed()) return
     entry.fallbackRevealDone = true
     note({ event: 'reveal-fallback', tabId })
-    scheduleRevealCommit(entry, 'did-finish-load')
+    scheduleRevealCommit(host, entry, 'did-finish-load')
   })
 
   // 页面标题只上报给渲染页的标题层，不让子视图改写主窗口标题。
@@ -1072,6 +1246,14 @@ function ensureHandlers() {
 function disposeHost(host) {
   if (host.disposed) return
   host.disposed = true
+  if (host.activityTimer !== undefined) {
+    clearTimeout(host.activityTimer)
+    host.activityTimer = undefined
+  }
+  if (typeof host.detachWindow === 'function') {
+    host.detachWindow()
+    host.detachWindow = undefined
+  }
   closeNativeMenu(host)
   for (const tabId of [...host.views.keys()]) destroyView(host, tabId)
   hosts.delete(host.owner.id)
@@ -1094,12 +1276,44 @@ export function installTabsViews(window, input) {
     const owner = window.webContents
     if (owner === undefined || owner.isDestroyed()) return
     if (hosts.has(owner.id)) return
-    const host = { window, owner, views: new Map(), disposed: false, input, menu: undefined }
+    const host = {
+      window,
+      owner,
+      views: new Map(),
+      disposed: false,
+      input,
+      menu: undefined,
+      activity: windowActivity(window),
+      activityTimer: undefined,
+      activityEvent: undefined,
+      detachWindow: undefined,
+    }
     hosts.set(owner.id, host)
     ensureHandlers()
-    const dispose = () => { disposeHost(host) }
-    window.once('closed', dispose)
-    owner.once('destroyed', dispose)
+    // 窗口事件在销毁/清理时成对移除；`closed` 也走同一入口，由 disposeHost 统一回收。
+    const windowListeners = []
+    const onWindowEvent = (event) => {
+      if (event === 'closed') {
+        disposeHost(host)
+        return
+      }
+      scheduleWindowActivity(host, event)
+    }
+    for (const event of WINDOW_ACTIVITY_EVENTS) {
+      const listener = () => { onWindowEvent(event) }
+      window.on(event, listener)
+      windowListeners.push(() => {
+        try {
+          window.removeListener(event, listener)
+        } catch (error) {
+          console.error('tabs view: window listener removal failed', error)
+        }
+      })
+    }
+    host.detachWindow = () => {
+      for (const detach of windowListeners.splice(0)) detach()
+    }
+    owner.once('destroyed', () => { disposeHost(host) })
     note({ event: 'install', owner: owner.id, electron: process.versions.electron, userData: safeUserData() })
     console.info(`tabs view: installed for window ${owner.id}`)
   } catch (error) {

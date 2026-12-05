@@ -216,6 +216,12 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   主进程用调试器把该视图的页面生命周期置为 `frozen`，显示前恢复 `active` 并解冻；切换标签
   同样走 `hide`，所以该开关开启时后台标签也会被冻结，代价是冻结期间该标签的通知、流式输出
   与 IM 消息延迟到切回后才出现（默认关闭，行为与只加静音时一致）。
+- **跨应用后台降频**：显示中的视图会关闭 Chromium 的节流，因此窗口最小化或隐藏时，主进程
+  在 200 ms 防抖后把当前挂载视图的 `backgroundThrottling` 恢复为默认值，由 Chromium 按窗口
+  可见性自动降频（被其它窗口遮挡的判定沿用 Chromium 自身的可见性/遮挡传播）；窗口恢复可见
+  时先做一次 `setBackgroundThrottling(true) → false` 跳变并重新 `focus()`，保证视图重新
+  `WasShown` 并重绘。失焦但仍可见的窗口不降频，窗口事件也不会触碰已 `hide` 的标签。
+  `DSH_TABS_VIEW_FREEZE` 的冻结仍只由 `hide` 触发，窗口最小化/隐藏不会冻结页面。
 - **安全**：视图会话以 `browser-guests.ts:141-154` 为基线：拒绝权限与设备权限、拒绝显示
   媒体、禁止下载、只放行 http(s)/ws(s)、拒绝带凭据的 URL。唯一例外是剪贴板：
   `clipboard-sanitized-write` 与 `clipboard-read` 只对**该标签自己的加载 origin** 放行，
