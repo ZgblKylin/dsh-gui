@@ -237,7 +237,10 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   变量指向 `<仓库根>/desktop/tabs-view/main.mjs`（`scripts/desktop.mjs` 的
   `desktopAppEnvironment()`；显式设置时以调用方为准）；直接启动应用 exe 而不设该变量时
   preload 仍暴露 `tabViews`，但 `create` 以 `No handler registered for 'dsh-tabs:create'`
-  拒绝，远端标签显示失败占位。
+  拒绝，远端标签显示失败占位。客户端因此在挂载标签栏前用一次无副作用的
+  `setBounds`（未知 tab id）探测 handler 是否安装（`bridge.ts` 的 `tabViewsAnswering()`）：
+  探测失败时整个标签栏挂载到 leased `<webview>` 层，与没有 native 层的外壳行为一致，
+  不再出现失败占位。
 - **未实现**：删除标签时的分区清理。
 
 ## native 视图的转接与输入路由

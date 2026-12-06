@@ -173,3 +173,28 @@ export function desktopTabViews(): DesktopTabViewsBridge | undefined {
   if (carrier?.protocolVersion !== 1) return undefined
   return carrier.tabViews
 }
+
+/** Tab id the capability probe uses; no view can own this id. */
+const PROBE_TAB_ID = '__dsh-tab-view-probe__'
+
+/**
+ * Whether the main process answers the tab view channels.
+ *
+ * The preload publishes `tabViews` whenever the build carries the bridge, but the
+ * `dsh-tabs:*` handlers exist only when the main process imported
+ * `desktop/tabs-view/main.mjs` (the launcher names it through
+ * `DSH_TABS_VIEW_MODULE`). A `setBounds` for an unknown tab id is a no-op in the
+ * handler and rejects with `No handler registered` when the handler is absent;
+ * that difference decides which remote-view layer the strip mounts.
+ * @param api - the published bridge, if any.
+ * @returns whether the native layer can serve view requests.
+ */
+export async function tabViewsAnswering(api: DesktopTabViewsBridge | undefined = desktopTabViews()): Promise<boolean> {
+  if (api === undefined) return false
+  try {
+    await api.setBounds({ tabId: PROBE_TAB_ID, bounds: { x: 0, y: 0, width: 0, height: 0 } })
+    return true
+  } catch {
+    return false
+  }
+}

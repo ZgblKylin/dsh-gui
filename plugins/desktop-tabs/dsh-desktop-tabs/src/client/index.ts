@@ -13,7 +13,7 @@
 
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 
-import { desktopBrowser } from './bridge.ts'
+import { desktopBrowser, tabViewsAnswering } from './bridge.ts'
 import { createDesktopTabs } from './tabs.ts'
 
 /** No Cordis service is required: the strip is plain DOM owned by this fiber. */
@@ -21,10 +21,27 @@ export const inject = [] as const
 
 /**
  * Mount the strip when the desktop shell publishes its guest bridge.
+ *
+ * The mount waits for one capability probe so the remote-view layer is chosen
+ * once: a shell that ships the preload bridge without the main-process tab view
+ * module mounts the leased `<webview>` layer instead of a native layer whose
+ * every call would reject. The probe costs one IPC round trip and runs before
+ * the user can open a remote tab.
  * @param ctx - Client Cordis context.
  */
 export function apply(ctx: ClientContext): void {
   const bridge = desktopBrowser()
   if (bridge === undefined) return
-  ctx.effect(() => createDesktopTabs(bridge), 'dsh-desktop-tabs: tab strip')
+  ctx.effect(() => {
+    let dispose: (() => void) | undefined
+    let cancelled = false
+    void tabViewsAnswering().then((nativeTabViews) => {
+      if (cancelled) return
+      dispose = createDesktopTabs(bridge, nativeTabViews)
+    })
+    return () => {
+      cancelled = true
+      dispose?.()
+    }
+  }, 'dsh-desktop-tabs: tab strip')
 }

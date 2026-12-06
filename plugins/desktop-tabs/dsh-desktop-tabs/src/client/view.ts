@@ -136,16 +136,18 @@ interface SurfaceTransition {
 /**
  * Create the remote-view layer the desktop shell can serve.
  *
- * When the shell publishes `window.dshDesktop.tabViews`, the main process owns
- * one `WebContentsView` per remote tab and this returns the native layer; the
- * leased `<webview>` layer is the fallback for every shell without that bridge,
- * so `dsh web` pages keep the existing behavior.
+ * The native layer needs both the published `window.dshDesktop.tabViews` bridge
+ * and a main process that answers its channels (`tabViewsAnswering()` in
+ * `./bridge.ts`); a shell that ships the preload half without the main-process
+ * module, or a build without either half, gets the leased `<webview>` layer, so
+ * `dsh web` pages and an unconfigured desktop launch keep the existing behavior.
  * @param bridge - guest lease operations from the desktop shell.
+ * @param nativeAvailable - whether the main process answers the tab view channels.
  * @returns the layer and its transitions.
  */
-export function createRemoteView(bridge: DesktopBrowserBridge): RemoteView {
+export function createRemoteView(bridge: DesktopBrowserBridge, nativeAvailable = true): RemoteView {
   const tabViews = desktopTabViews()
-  if (tabViews !== undefined) return createNativeRemoteView(tabViews)
+  if (tabViews !== undefined && nativeAvailable) return createNativeRemoteView(tabViews)
   return createWebviewRemoteView(bridge)
 }
 

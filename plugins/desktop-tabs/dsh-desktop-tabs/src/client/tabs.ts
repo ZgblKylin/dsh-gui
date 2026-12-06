@@ -147,9 +147,10 @@ const CONFIG_GAP = 8
 /**
  * Mount the strip, its panels, and its remote views.
  * @param bridge - guest lease operations from the desktop shell.
+ * @param nativeTabViews - whether the main process answers the tab view channels.
  * @returns teardown, registered as the plugin's effect disposer.
  */
-export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
+export function createDesktopTabs(bridge: DesktopBrowserBridge, nativeTabViews = true): () => void {
   installStyles()
   // Single instance: a mount that outlived its fiber would otherwise leave a
   // second strip, view layer, and panels behind.
@@ -160,7 +161,7 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge): () => void {
   strip.setAttribute('role', 'group')
   strip.setAttribute('aria-label', STRIP_LABEL)
   strip.hidden = true
-  const view: RemoteView = createRemoteView(bridge)
+  const view: RemoteView = createRemoteView(bridge, nativeTabViews)
   /** The row whose action menu is open, so its actions stay visible. */
   let menuOpenRow: HTMLElement | undefined
   const tabMenu = createTabActionMenu({
