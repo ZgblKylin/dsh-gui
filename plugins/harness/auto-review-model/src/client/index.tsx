@@ -40,7 +40,7 @@ export const ENTRY_ID = 'auto-review-model'
 export const BUNDLE_PACKAGE = 'dsh-auto-review-model'
 
 /** Required services (cordis fiber inject). */
-export const inject = ['slots', 'locale', 'remote', 'remote.session', 'configForms']
+export const inject = ['slots', 'locale', 'remote', 'remote.models', 'configForms']
 
 /**
  * Mount the reviewer-route card on this plugin's bundle page.

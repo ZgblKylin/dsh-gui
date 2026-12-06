@@ -71,8 +71,8 @@ function createScope(value = {}, { writable = true, revision = 3 } = {}) {
 function createContext({ ok = true } = {}) {
   return {
     remote: {
-      session: {
-        modelCatalog: async () => (ok
+      models: {
+        catalog: async () => (ok
           ? { ok: true, value: { groups: GROUPS, failures: [] } }
           : { ok: false, error: { message: 'unavailable' } }),
       },
@@ -177,7 +177,7 @@ test('reports a catalog failure instead of throwing', async () => {
 test('marks an open switch without a route invalid and refuses to save it', async () => {
   const scope = createScope()
   const controller = new AutoReviewModelCardController(scope, {
-    remote: { session: { modelCatalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
+    remote: { models: { catalog: async () => ({ ok: true, value: { groups: [], failures: [] } }) } },
   })
   await tick()
   const face = controller.inject()

@@ -50,7 +50,7 @@ name `dsh-you-should-know`），因此 `dsh plugin add` 会把它 reconcile 进
 - **准入**：manifest 没有 `engines.dsh`，闸门按 `@deepseek-ai/dsh*` peer 判定：
   `@deepseek-ai/dsh-agent`、`dsh-client-connection`、`dsh-llm`、`dsh-session`、
   `dsh-storage-domain` 五条均为 `>=0.2.0-rc.2 <0.3.0-0`，本仓库 pin 的
-  `dsh-v0.2.3-alpha.3` 按 includePrerelease 落在区间内，安装期预检与启动期挂载都通过，
+  `dsh-v0.2.3-alpha.4` 按 includePrerelease 落在区间内，安装期预检与启动期挂载都通过，
   **无需**精确版本例外。
 - **`@deepseek-ai/cordis` peer**：非 dsh 相关 peer，闸门不评估；`^4.0.4 ||
   ^4.0.5-alpha.1` 由运行时 cordis 4.x 线满足（`4.1.0` 落在 `^4.0.4` 内）。
@@ -61,6 +61,11 @@ name `dsh-you-should-know`），因此 `dsh plugin add` 会把它 reconcile 进
   插槽，均随 base 与 web-app bundle 就绪。
 - 挂载后的组合层是单行 `- id: dsh-you-should-know`，无重复 entry id、无跳过 bundle
   报告。
+- **已知降级（`dsh-v0.2.3-alpha.4`）**：0.1.0 的浏览器半调用
+  `ctx.remote.session.modelCatalog()`，该 Remote 方法在 alpha.4 迁到
+  `ctx.remote.models.catalog()`，因此设置页的「观察模型」目录加载失败、下拉为空；
+  提醒浮层、按需解释、标记已了解与主会话接力不受影响，因为观察模型缺省跟随主会话模型。
+  registry 上只有 0.1.0，修复要等上游发版；届时重跑本 wrapper 即装上修复版本。
 
 ## 安装
 

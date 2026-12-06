@@ -36,7 +36,7 @@ auto-review 在 `tools/pre-execute` 阶段调用 `ctx.llm.stream` 发起审查�
 重启 dsh 后打开「插件 → 已安装 → `dsh-auto-review-model`」，页面描述与行之间出现「自动审查模型」卡片：
 
 - **自定义审查模型开关**：开关打开表示 `enabled`、`provider`、`model` 三者齐备。首次打开且尚无路由时，自动选中模型目录第一组的第一个模型；这一步只填草稿，不落盘。
-- **Provider / 模型下拉**：Provider 列表来自 `ctx.remote.session.modelCatalog()`；切换 provider 时 model 重置为该 provider 的第一个模型。
+- **Provider / 模型下拉**：Provider 列表来自 `ctx.remote.models.catalog()`；切换 provider 时 model 重置为该 provider 的第一个模型。
 - **保存**：一次写入 `enabled`、`provider`、`model`，用表单读到的 revision 做写栅栏，Host 接受后即时生效，无需重启。
 - **关闭开关后保存**写入 `enabled: false`，`provider` 与 `model` 原值保留；再次打开时恢复原路由。
 - 模型目录加载失败时开关仍可切换，卡片显示错误与重试；没有可用路由时保存不可用。
@@ -126,12 +126,13 @@ rg -n "已知限制" -A 10 deepseek-harness/packages/experimental/auto-review/RE
 ```powershell
 rg -n "plugins.bundle.config" deepseek-harness/packages/client/ui-plugin-manager/src/client/slot-contract.ts
 rg -n "entry.options.id as SettingsNamespace" deepseek-harness/packages/settings/settings/src/index.ts
-rg -n "modelCatalog" deepseek-harness/packages/client/ui-settings-subagent/src/client/subagent-model-selection-card-controller.ts
+rg -n "remote\.models\.catalog" deepseek-harness/packages/client/ui-settings-subagent/src/client/subagent-model-selection-card-controller.ts
+rg -n "export interface ModelProviderGroup" deepseek-harness/packages/api/settings-controller/src/types.ts
 ```
 
 - `plugins.bundle.config` 仍以 bundle 的 **npm 包名**作为贡献 key（本包用 `dsh-auto-review-model`）。
 - settings 表单的 namespace 仍是 **profile entry id**（本包用 `auto-review-model`），来自 `describe()` 的 `entry.options.id`；它和包名不是同一个值，`src/client/index.tsx` 分别以 `BUNDLE_PACKAGE` 与 `ENTRY_ID` 表达。
-- 模型目录仍由 `ctx.remote.session.modelCatalog()` 返回 `{ ok, value: { groups, failures } }`。
+- 模型目录仍由 `ctx.remote.models.catalog()` 返回 `{ ok, value: { groups, failures } }`，目录类型 `ModelProviderGroup` 仍从 `@deepseek-ai/dsh-api-settings-controller/types` 导出。
 
 任一处改名，配置卡片会静默不出现或列不出路由，需要同步改 `src/client/index.tsx`、`src/client/card-controller.ts` 与 `src/client/card-controller.test.mjs`。
 

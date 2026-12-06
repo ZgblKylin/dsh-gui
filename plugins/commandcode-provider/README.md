@@ -33,11 +33,11 @@ plugins/commandcode-provider/
 
 上游用双通道析取区间声明引擎：自 `0.19.0` 起 `engines.dsh` 为 `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`，`dsh.compatibility.dsh` 与各 `@deepseek-ai/dsh-*` peer 采用同一区间。第一段接纳 0.2.2 线到 0.2.3 之前的版本；第二段接纳 0.2.3 线从 alpha.2 起的预发布，上界 `<0.2.4-0` 允许整条 0.2.3 线。`dsh.compatibility.dshReleases` 记录经过完整引擎矩阵验证的版本，仅作「验证于」展示。
 
-本仓库 pin 的 harness 是 **dsh-v0.2.3-alpha.3**，由第二段区间直接接纳，因此准入闸门放行，`install.mjs` 不传 `exempt`，profile 的 `compatibility.json` 里也不应有该包的例外记录。`0.19.0` 之前的版本上界为 `<0.2.3-0`，需要精确版本例外才能安装；上游若再次收紧区间，`dsh plugin add` 会以包自身的声明拒绝并指名该包，届时按届时的声明重新评估是否传 `exempt`。
+本仓库 pin 的 harness 是 **dsh-v0.2.3-alpha.4**，由第二段区间直接接纳，因此准入闸门放行，`install.mjs` 不传 `exempt`，profile 的 `compatibility.json` 里也不应有该包的例外记录。`0.19.0` 之前的版本上界为 `<0.2.3-0`，需要精确版本例外才能安装；上游若再次收紧区间，`dsh plugin add` 会以包自身的声明拒绝并指名该包，届时按届时的声明重新评估是否传 `exempt`。
 
 安装后应满足：
 
-- `dsh plugin add` 成功，profile 依赖写入解析出的精确版本，bundles 保留 `@mars-sea/dsh-commandcode-provider`，`compatibility.json` **不含**该包的例外记录（包自身的 `engines.dsh` 接纳 `0.2.3-alpha.3`）；
+- `dsh plugin add` 成功，profile 依赖写入解析出的精确版本，bundles 保留 `@mars-sea/dsh-commandcode-provider`，`compatibility.json` **不含**该包的例外记录（包自身的 `engines.dsh` 接纳 `0.2.3-alpha.4`）；
 - 组合层仍是单行 `- id: llm-commandcode`（含默认 `config.apiKeyEnv: COMMANDCODE_API_KEY`），无重复 entry id、无跳过 bundle 报告。
 
 > 更早的插件线与本运行时**不配套**（分别对应不同的 dsh 线）；要跟随运行时，应保持 `latest` 安装，而不是回退到旧版本号。
@@ -81,7 +81,7 @@ node plugins/commandcode-provider/install.mjs
    构建：安装时解析 registry 的 latest 精确版本，与已装版本不同才重新安装；
 2. 重启 dsh-gui / harness 生效。
 
-上游的区间声明自 `0.19.0` 起覆盖 0.2.3 线从 alpha.2 起的预发布（第二段上界 `<0.2.4-0`），因此 `install.mjs` 不需要 `exempt`；只有 `0.19.0` 之前的版本才因 `<0.2.3-0` 上界需要精确版本例外。另注意 `engines.node` 为 `>=24.9`；harness 0.2.3-alpha.3 的 Node 下限是 `^24.22.3 || >=26.13.1`，在 Node 22/23 上安装会报 `EBADENGINE`。
+上游的区间声明自 `0.19.0` 起覆盖 0.2.3 线从 alpha.2 起的预发布（第二段上界 `<0.2.4-0`），因此 `install.mjs` 不需要 `exempt`；只有 `0.19.0` 之前的版本才因 `<0.2.3-0` 上界需要精确版本例外。另注意 `engines.node` 为 `>=24.9`；harness 0.2.3-alpha.4 的 Node 下限是 `^24.22.3 || >=26.13.1`，在 Node 22/23 上安装会报 `EBADENGINE`。
 
 ## 验证
 
@@ -100,7 +100,7 @@ node ..\.harness\node_modules\@deepseek-ai\dsh\lib\bin.js --profile web --dump-c
 
 - **非官方集成**：需要自己的 Command Code 账号与 key，并遵守其服务条款；与
   Command Code, Inc. 无关。
-- 插件仅面向其配对的 dsh 版本维护，跨版本升级需要上游跟进；自 `0.19.0` 起包声明 `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`，第二段直接接纳 pinned 的 `0.2.3-alpha.3`，因此不需要精确版本例外；`engines.node` 为 `>=24.9`（harness 0.2.3-alpha.3 为 `^24.22.3 || >=26.13.1`）。
+- 插件仅面向其配对的 dsh 版本维护，跨版本升级需要上游跟进；自 `0.19.0` 起包声明 `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`，第二段直接接纳 pinned 的 `0.2.3-alpha.4`，因此不需要精确版本例外；`engines.node` 为 `>=24.9`（harness 0.2.3-alpha.4 为 `^24.22.3 || >=26.13.1`）。
 - 图片输入受模型能力限制（仅 Vision 模型），且含图片的会话切到纯文本模型会被 dsh
   拒绝；不支持 `stop` 序列。
 - 浏览器内登录依赖 Host 与浏览器同机（回环回调）；远程 Host 请手动粘贴 key。

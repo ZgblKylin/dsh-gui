@@ -17,8 +17,8 @@
  * `mount`: a manual insert would double-mount the package.
  *
  * The version is pinned to the harness revision this repository builds against:
- * `@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.3` shares the
- * `dsh-v0.2.3-alpha.3` release. This group is the one npm wrapper set that keeps
+ * `@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.4` shares the
+ * `dsh-v0.2.3-alpha.4` release. This group is the one npm wrapper set that keeps
  * exact versions instead of tracking npm `latest`, and the pin moves in lockstep
  * with the harness upgrade flow. The package is experimental, so the default
  * profile does not install it and the Community Market cannot carry it.
@@ -31,7 +31,7 @@
 import { installNpmPlugin } from '../../scripts/plugin-install.mjs'
 
 /** Exact npm spec pinned to the pinned harness revision. */
-const SIDECHAT_SPEC = '@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.3'
+const SIDECHAT_SPEC = '@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.4'
 
 await installNpmPlugin({
   id: 'sidechat',

@@ -8,7 +8,7 @@
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelProviderGroup } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type {
   SettingsFormPathOp, SettingsFormScope, SettingsFormShell,
 } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -121,7 +121,7 @@ export class AutoReviewModelCardController {
 
   /**
    * @param scope - bound `auto-review-model` configuration form.
-   * @param ctx - the card plugin's context, whose `remote.session` namespace
+   * @param ctx - the card plugin's context, whose `remote.models` namespace
    * answers the Host model catalog.
    */
   constructor(scope: SettingsFormScope<AutoReviewModelSettings>, ctx: ClientContext) {
@@ -311,9 +311,9 @@ export class AutoReviewModelCardController {
     this.catalogStatus = 'loading'
     this.catalogPartial = false
     this.publish()
-    let response: Awaited<ReturnType<ClientContext['remote']['session']['modelCatalog']>>
+    let response: Awaited<ReturnType<ClientContext['remote']['models']['catalog']>>
     try {
-      response = await this.ctx.remote.session.modelCatalog()
+      response = await this.ctx.remote.models.catalog()
     } catch {
       if (generation !== this.catalogGeneration) return
       this.catalogStatus = 'error'
