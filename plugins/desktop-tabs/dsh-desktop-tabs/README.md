@@ -233,8 +233,11 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 - **启用方式**：主进程模块 `desktop/tabs-view/main.mjs` 由构建期补丁在
   `createMainWindow()` 之后按 `DSH_TABS_VIEW_MODULE` 动态导入并调用
   `installTabsViews(window, shortcuts)`：第二个参数是主进程 `keyboard` 模块的输入适配器
-  （见下节「native 视图的转接与输入路由」）。未设置该变量时 preload 仍暴露 `tabViews`，
-  但 `create` 调用会被拒绝，远端标签显示失败占位。
+  （见下节「native 视图的转接与输入路由」）。`npm run desktop` 与快捷方式 shim 都会把该
+  变量指向 `<仓库根>/desktop/tabs-view/main.mjs`（`scripts/desktop.mjs` 的
+  `desktopAppEnvironment()`；显式设置时以调用方为准）；直接启动应用 exe 而不设该变量时
+  preload 仍暴露 `tabViews`，但 `create` 以 `No handler registered for 'dsh-tabs:create'`
+  拒绝，远端标签显示失败占位。
 - **未实现**：删除标签时的分区清理。
 
 ## native 视图的转接与输入路由

@@ -71,6 +71,24 @@ const SOURCE_REVISION_FILE = join(DESKTOP_ROOT, 'source-revision.json')
 const LANDING = join(RUNTIME_ROOT, 'desktop')
 /** Entry executable of the landed app. */
 const APP_EXE = 'DeepSeek Harness.exe'
+/** Main-process module that registers the self-hosted tab view layer. */
+const TABS_VIEW_MODULE = join(ROOT, 'desktop', 'tabs-view', 'main.mjs')
+/**
+ * Variables a parent DSH runtime exports for its own host process. The app sets
+ * its own values; inherited copies name the parent's installation, profile and
+ * session, and `ELECTRON_RUN_AS_NODE` makes Electron read GUI switches as Node
+ * options.
+ */
+const INHERITED_HOST_VARIABLES = [
+  'ELECTRON_RUN_AS_NODE',
+  'DSH_INSTALL_DIR',
+  'DSH_NODE_EXECUTABLE',
+  'DSH_PROFILE',
+  'DSH_PROFILE_DIR',
+  'DSH_SESSION_ID',
+  'DSH_SHELL',
+  'DSH_WEB_URL',
+]
 /** electron-builder output of the unpacked win-x64 build. */
 const UNPACKED = join(SOURCE, 'apps', 'desktop', '.desktop-build', 'targets', 'win-x64', 'unsigned-artifacts', 'win-unpacked')
 /** Package environment the desktop packaging chain reads (`apps/desktop/.env.windows`). */
@@ -1335,28 +1353,52 @@ export function buildDesktop(options = {}) {
 }
 
 /**
+ * Environment the landed desktop app starts with.
+ *
+ * | Variable | Value | Why |
+ * | --- | --- | --- |
+ * | `DSH_HOME` | `<runtime root>/.dsh` | the app creates its own `profiles/desktop` beside the existing `profiles/web` instead of starting an unrelated home |
+ * | `DSH_GUI_ROOT` | the repository | plugins that need the checkout (the desktop auto-update plugin runs `git` against it) read this instead of walking up from `cwd`, which for a landed app under the runtime root never reaches the repository |
+ * | `DSH_TABS_VIEW_MODULE` | `<repository>/desktop/tabs-view/main.mjs` | the main-process patch imports this module after `createMainWindow()`; without it the preload still exposes `window.dshDesktop.tabViews` and every call rejects with `No handler registered for 'dsh-tabs:create'` |
+ *
+ * The variables a parent DSH runtime exports for its own host process are
+ * dropped: they name the parent's installation, profile and session, and
+ * `ELECTRON_RUN_AS_NODE` on its own makes Electron read every GUI switch as a
+ * Node option (`bad option: --user-data-dir=…`, exit code 9).
+ *
+ * An explicit `DSH_TABS_VIEW_MODULE` wins over the default, and the variable is
+ * left unset when the module is absent from the checkout.
+ * @param {NodeJS.ProcessEnv} [baseEnv] - the launcher's environment.
+ * @returns {NodeJS.ProcessEnv} the environment for the app process.
+ */
+export function desktopAppEnvironment(baseEnv = process.env) {
+  const env = { ...baseEnv }
+  for (const name of INHERITED_HOST_VARIABLES) delete env[name]
+  env.DSH_HOME = WEB_HOME
+  env.DSH_GUI_ROOT = ROOT
+  const overridden = (baseEnv.DSH_TABS_VIEW_MODULE ?? '').trim()
+  if (overridden !== '') env.DSH_TABS_VIEW_MODULE = overridden
+  else if (existsSync(TABS_VIEW_MODULE)) env.DSH_TABS_VIEW_MODULE = TABS_VIEW_MODULE
+  else delete env.DSH_TABS_VIEW_MODULE
+  return env
+}
+
+/**
  * Launch the landed desktop app detached, so the invoking terminal returns at
  * once and closing it never kills the app.
- *
- * `DSH_HOME` points at the runtime root's `.dsh`, which is what makes the
- * desktop app use this installation's profile store: the app creates its own
- * `profiles/desktop` beside the existing `profiles/web` instead of starting an
- * unrelated home.
- *
- * `DSH_GUI_ROOT` points at the repository, the same pin `scripts/harness.mjs`
- * exports for the shell's backend: plugins that need the checkout (the desktop
- * auto-update plugin resolves the repository to run `git` against it) read this
- * instead of walking up from `cwd`, which for a landed app under the runtime
- * root would never reach the repository.
  */
 export function runDesktop() {
   const exe = join(LANDING, APP_EXE)
   if (!existsSync(exe)) {
     throw new Error(`desktop app not found at ${exe} — run "npm run build:desktop" first`)
   }
+  const env = desktopAppEnvironment()
+  if (env.DSH_TABS_VIEW_MODULE === undefined) {
+    console.warn(`tabs view layer missing: ${TABS_VIEW_MODULE} — remote tabs will show the failure placeholder`)
+  }
   const child = spawn(exe, [], {
     cwd: LANDING,
-    env: { ...process.env, DSH_HOME: WEB_HOME, DSH_GUI_ROOT: ROOT },
+    env,
     detached: true,
     stdio: 'ignore',
     // Deliberately no `windowsHide`: on Windows Node spawns with

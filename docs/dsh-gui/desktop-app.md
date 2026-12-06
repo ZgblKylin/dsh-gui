@@ -38,7 +38,12 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 
 ### `npm run desktop`
 
-该命令以 `DSH_HOME=<runtime-root>\.dsh` 启动 `<runtime-root>\desktop\DeepSeek Harness.exe`，并注入 `DSH_GUI_ROOT=<仓库根>`，让需要定位检出的插件（desktop 自动更新插件）无需从 `cwd` 向上查找。
+该命令以 `DSH_HOME=<runtime-root>\.dsh` 启动 `<runtime-root>\desktop\DeepSeek Harness.exe`，并注入两个定位变量：
+
+- `DSH_GUI_ROOT=<仓库根>`：让需要定位检出的插件（desktop 自动更新插件）无需从 `cwd` 向上查找；
+- `DSH_TABS_VIEW_MODULE=<仓库根>\desktop\tabs-view\main.mjs`：主进程补丁在 `createMainWindow()` 之后导入该模块、注册 `dsh-tabs:*` 通道，自建 WebContentsView 标签层由此可用。没有这个变量时预加载仍暴露 `window.dshDesktop.tabViews`，但每个调用都以 `No handler registered for 'dsh-tabs:create'` 拒绝，远端标签显示失败占位。显式设置该变量时以调用方为准（便于用别的模块做探针），模块不在检出里时不注入并打印一行警告。
+
+父进程本身是 DSH 运行时（例如在 dsh 会话里执行该命令）时，启动器先剔除它为自己宿主进程导出的变量：`ELECTRON_RUN_AS_NODE`（保留会让 Electron 把 GUI 开关当成 Node 选项，报 `bad option: --user-data-dir=…` 并以 9 退出），以及 `DSH_INSTALL_DIR`、`DSH_NODE_EXECUTABLE`、`DSH_PROFILE`、`DSH_PROFILE_DIR`、`DSH_SESSION_ID`、`DSH_SHELL`、`DSH_WEB_URL`（它们指向父进程的安装、profile 与会话）。这套环境由 `scripts/desktop.mjs` 的 `desktopAppEnvironment()` 决定，`npm run test:scripts` 覆盖。
 
 ### shim 入口
 
