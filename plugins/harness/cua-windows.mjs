@@ -13,22 +13,20 @@
  *
  * ## The native helper
  *
- * The Windows provider needs `dsh-cua-windows.exe`. Until `0.2.3-alpha.3` the
- * published `@deepseek-ai/dsh-cua-windows` package carried no binary — its
- * `files` whitelist named `native/bin`, but the tarball had no `native/`
- * directory — so this script compiled the helper from the pinned submodule with
- * the .NET 10 SDK, kept it under `<DSH_HOME>/cua/win-<arch>` and pointed the
- * `cua-windows` row's `config.helperPath` at it.
+ * The Windows provider starts `dsh-cua-windows.exe`, which
+ * `@deepseek-ai/dsh-cua-windows` publishes at
+ * `native/bin/win-<arch>/dsh-cua-windows.exe` (654 KB, .NET Framework build).
+ * The packaged desktop app carries the same payload under
+ * `resources/app.asar.unpacked/`, which `nativeExecutablePath` rewrites
+ * `app.asar` to. The provider resolves that path from its own package root
+ * whenever the `cua-windows` row sets no `config.helperPath`.
  *
- * `0.2.3-alpha.4` publishes the helper: `npm pack` the package and
- * `native/bin/win-x64/dsh-cua-windows.exe` is in the tarball, and
- * `prepareNativeExecutable` resolves it from the provider's own package root
- * without a `helperPath` override. The desktop package carries the same payload
- * under `resources/app.asar.unpacked/`, which `nativeExecutablePath` rewrites
- * `app.asar` to. The compile half is therefore gone, and a `helperPath` this
- * script wrote earlier is retired below: it points at a helper built from an
- * older provider revision, which the current runtime starts with arguments that
- * build does not accept.
+ * A profile this wrapper installed before `0.2.3-alpha.4` carries such an
+ * override, naming a helper compiled then from the pinned submodule with the
+ * .NET 10 SDK; the current runtime starts the helper with arguments that build
+ * does not accept. The script removes an override equal to
+ * `<DSH_HOME>/cua/win-<arch>/dsh-cua-windows.exe` so the published payload takes
+ * over, and keeps any other helper path an operator configured.
  *
  * ## Scope
  *

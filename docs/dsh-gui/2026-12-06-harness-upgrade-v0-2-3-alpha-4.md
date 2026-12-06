@@ -93,6 +93,28 @@ desktop 应用验收的证据：
 - **`cua` 在主窗口打开后枚举超时**：欢迎窗阶段 `getWindows` / 截图正常；主窗口打开后同一实例的 `cua.getApp` / `getWindows` 反复超时（120s、240s、300s 各一次），因此主窗口的观测改用 CDP 截图、DOM 文本与 Win32 窗口句柄，交互通过页面内真实控件点击验证。
 - **24 小时发布年龄窗口**：`0.2.3-alpha.4` 的官方包发布时间距验收不足 24 小时，desktop profile 的 pnpm 供应链策略本会拒绝；该 profile 的 `pnpm-workspace.yaml` 已有 `minimumReleaseAge: 0`，`build:desktop` 的插件步骤也注入 `DSH_PLUGIN_MIN_AGE=0`，本次安装未受阻。主工程同一窗口内重建若报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`，等窗口过去或对该 profile 做同样设置。
 
+### Computer Use 的原生 helper 来源
+
+Computer Use 在原修订里由本仓库的 `cua-windows.mjs` 用 .NET 10 SDK 从子模块源码编译 helper，产物落在 `<DSH_HOME>/cua/win-<arch>` 并把 `cua-windows` 行的 `config.helperPath` 指过去。目标修订把该二进制并入了发布产物，本仓库因此不再编译：
+
+| 来源 | 位置 | 证据 |
+| --- | --- | --- |
+| npm 包 | `@deepseek-ai/dsh-cua-windows@0.2.3-alpha.4` 的 `native/bin/win-x64/` | `npm pack` 得到 78 个文件、约 5 MB（alpha.3 是 38 个、170 KB），其中 `dsh-cua-windows.exe` 654,848 字节 |
+| desktop 产物 | `resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/dsh-cua-windows/native/bin/win-x64/dsh-cua-windows.exe` | 打包日志把该 exe 列入待签名清单；落位后实测 654,848 字节，与 npm 包一致 |
+| 运行时解析 | provider 的 `prepareNativeExecutable` | 没有 `helperPath` 覆盖时按自身包根解析，`nativeExecutablePath` 把 `app.asar` 改写为 `app.asar.unpacked` |
+| 实际进程 | 验收实例的子进程 | `dsh-cua-windows.exe` 的路径是 `.staging/desktop/resources/app.asar.unpacked/.../native/bin/win-x64/dsh-cua-windows.exe`，不是本仓库旧的构建产物 |
+
+`plugins/harness/cua-windows.mjs` 因此只做两件事：把 `@deepseek-ai/dsh-cua-bundle` 写进 `dsh.profile.bundles`，以及删除本仓库早先写入的 `helperPath` 覆盖（旧 helper 与当前运行时的启动参数不兼容）。主工程的两个 profile 在合并后重建时会被同一条逻辑清理：`E:\Git\dsh-gui-home\.dsh\profiles\web\cordis.patch.yml` 第 317 行与 `…\desktop\cordis.patch.yml` 第 12 行当前仍指向 `E:\Git\dsh-gui-home\.dsh\cua\win-x64\dsh-cua-windows.exe`（162,816 字节的旧构建），该目录下的旧二进制在覆盖退役后可以删除。
+
+## rebase 复验（desktop-tabs 合并之后）
+
+主仓库随后把 `desktop-tabs` 的 WebContentsView 提交合入 `master`（`00e2e39` → `c3aaab5`，10 个提交、22 个文件）。本节记录把本工作分支重放到新基线之后的复验。
+
+- **重放**：`npm run staging -- sync --rebase`，两个提交无冲突地落到 `c3aaab5` 上（`57438ff`、`9d4fd11`）。两侧改动的文件集合没有交集（合并侧是 `plugins/desktop-tabs/**`、`desktop/tabs-view/**`、`scripts/desktop.mjs` 与一份文档）。
+- **构建**：合并带入的 `scripts/desktop.mjs` 新增三条 `SOURCE_PATCHES`（`apps/desktop/src/preload-app.ts`、`keyboard.ts`、`main.ts`），它们的锚点写在旧修订上。重建时六条补丁全部命中（`patched for the build: …`），构建仍全绿，说明锚点在 alpha.4 的源码里仍唯一匹配。
+- **插件**：重跑 `npm run build:desktop -- --plugins-only`，20 个脚本、bundles 已全部登记；`desktop-tabs` 以新源码重建（`lib/index.js` 215.72 kB、`lib/client.js` 192.55 kB）；`cua-windows` 打印 `helperPath override: missing`。
+- **验收**：新实例（`--user-data-dir=…\dsh-staging-probe-0246`）欢迎窗 → 主窗口，渲染进程 console **12 条 / 0 error / 0 exception**，警告仍是既有的 4 条 `dsh-sidebar-qa` 与 2 条 `connection` 慢；页面版本 `0.2.3-alpha.4-da0d984-dirty`；`window.dshDesktop.tabViews` 暴露 `create / setBounds / show / hide / destroy / focus / execute / onTitle / onNotify / onContextMenu`，即合并进来的标签视图层已随应用生效；点「插件」页正常渲染并列出已安装插件；Computer Use 子进程来自官方打包产物。验收后实例与 9704 端口均已释放。
+
 ## 已知回归与未决风险
 
 - **`dsh-you-should-know@0.1.0` 的设置页降级**：上游唯一版本仍调用 `ctx.remote.session.modelCatalog()`，alpha.4 已移除该方法，因此「观察模型」目录加载失败、下拉为空；插件核心功能不受影响。上游发版后重跑 wrapper 即修复。
@@ -106,4 +128,4 @@ desktop 应用验收的证据：
 
 ## 提交
 
-工作分支 `staging/verify` 上的适配提交：`chore: adapt dsh-gui to deepseek-harness dsh-v0.2.3-alpha.4`（26 文件）。
+工作分支 `staging/verify` 上的提交（重放到 `c3aaab5` 之后）：`57438ff chore: adapt dsh-gui to deepseek-harness dsh-v0.2.3-alpha.4`（26 文件）与 `9d4fd11 docs: record the dsh-v0.2.3-alpha.4 upgrade verification`（升级记录、rebase 复验与 helper 来源核查）。
