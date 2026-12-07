@@ -19,8 +19,9 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 5. 在 `.desktop\source` 内执行 `pnpm run clean`，随后应用构建期源码补丁并执行 `pnpm run build:official`。
 6. 执行 `pnpm run package:desktop:win:x64:unsigned -- --dir`；该打包链会再执行一次 `pnpm run build:official` 与 `pnpm run build:native`（shared texture 与 frame forwarding 的原生模块，需要 MSVC 工具链：`vswhere` 能定位带 `Microsoft.VisualStudio.Component.VC.Tools.x86.x64` 的 Visual Studio），随后还原构建期源码补丁。
 7. 把 `unsigned-artifacts\win-unpacked` 的内容落位到 `<runtime-root>\desktop`。
-8. 编译 shim，产出 `<runtime-root>\dsh-gui-desktop.exe`；随后编译并落位快捷助手原生助手 `<runtime-root>\dsh-quick-assistant.exe`（`src-tauri` crate 的第二个 bin），`plugins/quick-assistant` 的 host 半用它提供全局快捷键与浮层窗口。
-9. 先用该 CLI 与本次构建出的兼容性判定清理 desktop profile 中当前 dsh 版本拒绝的直接依赖（各 wrapper 随后会重新安装自己的固定版本），再把 `plugins/<id>/install.mjs` 逐个安装到 desktop profile，目标目录是 `<runtime-root>\.dsh\profiles\desktop`；其中 `plugins/auto-update/install.mjs` 是 desktop-only 插件，非 desktop profile 只打印 skip 并退出 0（见下节）。
+8. 把自建标签视图的主进程模块 `desktop/tabs-view/main.mjs` 落到 `<runtime-root>\desktop\resources\dsh-gui-tabs\main.mjs`，同目录写一份 `main.json` 记录 sha256 与字节数。补丁过的应用主进程从这里导入模块，直接双击 `DeepSeek Harness.exe` 也能注册 `dsh-tabs:*` 通道，不依赖环境变量或启动脚本。
+9. 编译 shim，产出 `<runtime-root>\dsh-gui-desktop.exe`；随后编译并落位快捷助手原生助手 `<runtime-root>\dsh-quick-assistant.exe`（`src-tauri` crate 的第二个 bin），`plugins/quick-assistant` 的 host 半用它提供全局快捷键与浮层窗口。
+10. 先用该 CLI 与本次构建出的兼容性判定清理 desktop profile 中当前 dsh 版本拒绝的直接依赖（各 wrapper 随后会重新安装自己的固定版本），再把 `plugins/<id>/install.mjs` 逐个安装到 desktop profile，目标目录是 `<runtime-root>\.dsh\profiles\desktop`；其中 `plugins/auto-update/install.mjs` 是 desktop-only 插件，非 desktop profile 只打印 skip 并退出 0（见下节）。
 
 第 5 步的 `pnpm run clean` 来自上游 `scripts/clean.ts`：它按项目引用图删除各工程的构建输出，并删除 `packages/*/*` 下没有 `package.json`、只剩 `node_modules`、`lib` 这类已知残留的目录。tsdown 的 `vendor/*` 与 `packages/*/*` 成员只按目录匹配，检出又跨修订复用，因此这类目录仍会被当作工作区构建目标读入；其中的 `lib/types/index.js` 一旦引用当前修订已移除的导出，主机侧构建就以 `MISSING_EXPORT` 失败。目录含已知残留之外的条目时，清理报错中止，不做任何删除。
 
@@ -29,8 +30,8 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 - `--force-source`：删除并重建 `.desktop\source` 检出。
 - `--force-install`：重装 `.desktop\source` 的依赖树。
 - `--skip-shim`：跳过 shim 编译，保留运行时根上已有的 shim。
-- `--skip-plugins`：跳过第 9 步的插件安装。
-- `--plugins-only`：只执行第 9 步，复用已有的 `<runtime-root>\desktop`，用于插件集合变化后的重装；与 `--skip-plugins` 互斥。
+- `--skip-plugins`：跳过第 10 步的插件安装。
+- `--plugins-only`：只执行第 10 步，复用已有的 `<runtime-root>\desktop`，用于插件集合变化后的重装；与 `--skip-plugins` 互斥。
 
 `npm run build:desktop-plugins` 是该旗标的 npm 脚本别名，等价于 `npm run build:desktop -- --plugins-only`。
 
@@ -41,7 +42,7 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 该命令以 `DSH_HOME=<runtime-root>\.dsh` 启动 `<runtime-root>\desktop\DeepSeek Harness.exe`，并注入两个定位变量：
 
 - `DSH_GUI_ROOT=<仓库根>`：让需要定位检出的插件（desktop 自动更新插件）无需从 `cwd` 向上查找；
-- `DSH_TABS_VIEW_MODULE=<仓库根>\desktop\tabs-view\main.mjs`：主进程补丁在 `createMainWindow()` 之后导入该模块、注册 `dsh-tabs:*` 通道，自建 WebContentsView 标签层由此可用。没有这个变量时预加载仍暴露 `window.dshDesktop.tabViews`，但每个调用都以 `No handler registered for 'dsh-tabs:create'` 拒绝，远端标签显示失败占位。显式设置该变量时以调用方为准（便于用别的模块做探针），模块不在检出里时不注入并打印一行警告。
+- `DSH_TABS_VIEW_MODULE=<仓库根>\desktop\tabs-view\main.mjs`：自建 WebContentsView 标签层的主进程模块的**开发期覆盖**。补丁过的应用主进程在 `createMainWindow()` 之后导入该模块并注册 `dsh-tabs:*`；变量缺省时它导入构建落位的 `<runtime-root>\desktop\resources\dsh-gui-tabs\main.mjs`，所以直接双击 `DeepSeek Harness.exe` 同样可用。显式设置时以调用方为准（用检出里的最新模块、或别的探针模块），两处都不存在时预加载仍暴露 `window.dshDesktop.tabViews`，客户端探测发现没有 handler 后改用 leased `<webview>` 层。
 
 父进程本身是 DSH 运行时（例如在 dsh 会话里执行该命令）时，启动器先剔除它为自己宿主进程导出的变量：`ELECTRON_RUN_AS_NODE`（保留会让 Electron 把 GUI 开关当成 Node 选项，报 `bad option: --user-data-dir=…` 并以 9 退出），以及 `DSH_INSTALL_DIR`、`DSH_NODE_EXECUTABLE`、`DSH_PROFILE`、`DSH_PROFILE_DIR`、`DSH_SESSION_ID`、`DSH_SHELL`、`DSH_WEB_URL`（它们指向父进程的安装、profile 与会话）。这套环境由 `scripts/desktop.mjs` 的 `desktopAppEnvironment()` 决定，`npm run test:scripts` 覆盖。
 
@@ -49,19 +50,19 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 
 `<runtime-root>\dsh-gui-desktop.exe` 是等价入口：双击它不弹出控制台，行为与 `npm run desktop` 一致。它在 `<runtime-root>\dsh-gui` 内执行 `npm run desktop`；启动失败时把一行诊断追加到 `<runtime-root>\.desktop\shim.log`。
 
-该 exe 由 `npm run build:desktop` 的第 8 步产出：crate 位于 `src-shim`，cargo target 取 `<runtime-root>\.desktop\shim-target`，编译结果复制到运行时根。
+该 exe 由 `npm run build:desktop` 的第 9 步产出：crate 位于 `src-shim`，cargo target 取 `<runtime-root>\.desktop\shim-target`，编译结果复制到运行时根。
 
 ## desktop profile 与插件安装
 
-第 9 步把 `plugins/<id>/install.mjs` 逐个安装到 desktop profile，目标目录是 `<runtime-root>\.dsh\profiles\desktop`。
+第 10 步把 `plugins/<id>/install.mjs` 逐个安装到 desktop profile，目标目录是 `<runtime-root>\.dsh\profiles\desktop`。
 
 安装脚本的 profile 范围由 wrapper 自己决定：`plugins/auto-update/install.mjs`（包 `dsh-auto-update`）是 desktop-only 插件，`DSH_PLUGIN_PROFILE` 不是 `desktop` 时只打印一行 skip 并退出 0，不写任何 profile，因此 `npm run install:plugins` 与 web profile 的组合都不受影响。它给 desktop 应用带来标题栏最右侧、窗口按键之前的「更新」入口与更新对话框：检测 git 行与 npm 插件行，就地执行更新（git 行检出目标 revision 并可查看更新日志；npm 插件行重新执行安装脚本，精确 pin 行先把 pin 改到目标版本，重启 Desktop 应用后生效，不需要重建应用产物），并提供 AI 更新，当前态见 [desktop-auto-update.md](desktop-auto-update.md)。
 
-desktop profile 只能由 Desktop 自带的 CLI 管理，即 `<runtime-root>\desktop\resources\runtime\cli\bin\dsh.cmd`；普通 `dsh --profile desktop` 会被拒绝。profile 未初始化时该 CLI 同样拒绝并提示先启动一次 Desktop，因此第 9 步在 profile 缺失时以隐藏窗口启动一次落位的应用，等 profile 文件生成后结束该实例，再执行安装。
+desktop profile 只能由 Desktop 自带的 CLI 管理，即 `<runtime-root>\desktop\resources\runtime\cli\bin\dsh.cmd`；普通 `dsh --profile desktop` 会被拒绝。profile 未初始化时该 CLI 同样拒绝并提示先启动一次 Desktop，因此第 10 步在 profile 缺失时以隐藏窗口启动一次落位的应用，等 profile 文件生成后结束该实例，再执行安装。
 
-插件包操作要求 Desktop 处于关闭状态：第 9 步在执行安装前一律检测 `DeepSeek Harness.exe` 是否在运行，检测到即报错并提示先关闭。
+插件包操作要求 Desktop 处于关闭状态：第 10 步在执行安装前一律检测 `DeepSeek Harness.exe` 是否在运行，检测到即报错并提示先关闭。
 
-安装脚本跑完后，第 9 步收尾核对 bundle 登记：对 desktop profile 的每个依赖，若其 `package.json` 声明了 `dsh.bundle.patch` 却不在 `dsh.profile.bundles` 中，就对该包执行 `dsh plugin remove` 再 `add`，复检仍缺失即报错。上游载体只在 `dsh plugin add` 改变依赖树时 reconcile bundles，依赖已记录时重复 `add` 是空操作，因此必须 remove 后重新 add，否则插件不会挂载。
+安装脚本跑完后，第 10 步收尾核对 bundle 登记：对 desktop profile 的每个依赖，若其 `package.json` 声明了 `dsh.bundle.patch` 却不在 `dsh.profile.bundles` 中，就对该包执行 `dsh plugin remove` 再 `add`，复检仍缺失即报错。上游载体只在 `dsh plugin add` 改变依赖树时 reconcile bundles，依赖已记录时重复 `add` 是空操作，因此必须 remove 后重新 add，否则插件不会挂载。
 
 安装与 web profile 走同一套流水线 `scripts/plugin-install.mjs`，通过 `DSH_PLUGIN_PROFILE` 与 `DSH_PLUGIN_DSH_CLI` 切换目标 profile 与 CLI 载体；两个 profile 位于 `<runtime-root>\.dsh\profiles\` 下的不同目录，互不覆盖。
 

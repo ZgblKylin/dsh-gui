@@ -26,6 +26,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   closeSync,
   copyFileSync,
@@ -73,6 +74,10 @@ const LANDING = join(RUNTIME_ROOT, 'desktop')
 const APP_EXE = 'DeepSeek Harness.exe'
 /** Main-process module that registers the self-hosted tab view layer. */
 const TABS_VIEW_MODULE = join(ROOT, 'desktop', 'tabs-view', 'main.mjs')
+/** Directory under the app's `resources` that holds the landed copy of the module. */
+const TABS_VIEW_RESOURCE_DIR = 'dsh-gui-tabs'
+/** Landed copy the patched main process imports when no override is set. */
+const LANDED_TABS_VIEW_MODULE = join(LANDING, 'resources', TABS_VIEW_RESOURCE_DIR, 'main.mjs')
 /**
  * Variables a parent DSH runtime exports for its own host process. The app sets
  * its own values; inherited copies name the parent's installation, profile and
@@ -342,14 +347,12 @@ const SOURCE_PATCHES = [
         after: [
           '    mainWindow = window',
           '',
-          '    // Self-hosted tab views: load the module named by DSH_TABS_VIEW_MODULE (desktop/tabs-view).',
-          '    const tabsViewModule = process.env.DSH_TABS_VIEW_MODULE',
-          '    if (tabsViewModule !== undefined) {',
-          "      const tabsViewSpecifier = tabsViewModule.startsWith('file:') ? tabsViewModule : pathToFileURL(tabsViewModule).href",
-          '      void import(tabsViewSpecifier)',
-          '        .then((module: { installTabsViews?: (window: BrowserWindow, input: { attachNativeGuest(window: BrowserWindow, contents: Electron.WebContents, name: string): () => void }) => void }) => module.installTabsViews?.(window, shortcuts))',
-          "        .catch((error: unknown) => { console.error('tabs view bootstrap failed', error) })",
-          '    }',
+          '    // Self-hosted tab views: the DSH_TABS_VIEW_MODULE override, else the copy landed under resources/.',
+          "    const tabsViewModule = process.env.DSH_TABS_VIEW_MODULE ?? join(process.resourcesPath, 'dsh-gui-tabs', 'main.mjs')",
+          "    const tabsViewSpecifier = tabsViewModule.startsWith('file:') ? tabsViewModule : pathToFileURL(tabsViewModule).href",
+          '    void import(tabsViewSpecifier)',
+          '      .then((module: { installTabsViews?: (window: BrowserWindow, input: { attachNativeGuest(window: BrowserWindow, contents: Electron.WebContents, name: string): () => void }) => void }) => module.installTabsViews?.(window, shortcuts))',
+          "      .catch((error: unknown) => { console.error('tabs view bootstrap failed', error) })",
         ].join('\n'),
       },
     ],
@@ -957,6 +960,37 @@ function landUnpacked() {
 }
 
 /**
+ * Copy the tab view module into the landed app, under `resources/dsh-gui-tabs`.
+ *
+ * The patched main process imports the module after `createMainWindow()`; a
+ * landed copy is what lets a direct launch of `DeepSeek Harness.exe` (without
+ * `npm run desktop` or the shortcut shim) register the `dsh-tabs:*` handlers.
+ * The module imports only `node:fs`, `node:crypto` and `electron`, so the copy is
+ * the whole deployment. `main.json` records the digest, which pairs with the
+ * source file in the checkout.
+ * @returns {{ module: string, moduleSha256: string }} the landed path and digest.
+ */
+function landTabsViewModule() {
+  return step('Land the tab view module inside the app package', () => {
+    if (!existsSync(TABS_VIEW_MODULE)) {
+      throw new Error(`the tab view module is missing from the checkout: ${TABS_VIEW_MODULE}`)
+    }
+    const directory = join(LANDING, 'resources', TABS_VIEW_RESOURCE_DIR)
+    const bytes = readFileSync(TABS_VIEW_MODULE)
+    const moduleSha256 = createHash('sha256').update(bytes).digest('hex')
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, 'main.mjs'), bytes)
+    writeFileSync(
+      join(directory, 'main.json'),
+      `${JSON.stringify({ sha256: moduleSha256, bytes: bytes.byteLength, source: 'desktop/tabs-view/main.mjs' }, undefined, 2)}\n`,
+    )
+    const module = join(directory, 'main.mjs')
+    console.log(`${module} (${bytes.byteLength} bytes, sha256 ${moduleSha256.slice(0, 12)}…)`)
+    return { module, moduleSha256 }
+  })
+}
+
+/**
  * Build the console-less launcher shim and place it at the runtime root.
  *
  * The crate is standalone and dependency-free, so this is seconds of cargo.
@@ -1323,6 +1357,7 @@ export function buildDesktop(options = {}) {
     revertSourcePatches()
   }
   const landed = landUnpacked()
+  const tabsView = landTabsViewModule()
   const shim = buildShim(options)
   const quickAssistant = buildQuickAssistantHost(options)
   const plugins = installDesktopPlugins(options)
@@ -1336,6 +1371,7 @@ export function buildDesktop(options = {}) {
     pluginScripts: plugins.scripts,
     bundlesReconciled: plugins.reconciled,
     ...landed,
+    ...tabsView,
     ...shim,
     ...quickAssistant,
   }
@@ -1344,6 +1380,7 @@ export function buildDesktop(options = {}) {
   console.log(`  source    : ${result.source} @ ${result.revision}${result.version === null ? '' : ` (${result.version})`}`)
   console.log(`  output    : ${result.output} (${result.files} files, ${formatBytes(result.bytes)})`)
   console.log(`  entry     : ${result.exe} (${formatBytes(result.exeBytes)})`)
+  console.log(`  tabs view : ${result.module} (sha256 ${result.moduleSha256.slice(0, 12)}…)`)
   console.log(`  shim      : ${result.shim}${result.shimBytes === null ? ' (skipped)' : ` (${formatBytes(result.shimBytes)})`}`)
   console.log(`  overlay   : ${result.quickAssistant}${result.quickAssistantBytes === null ? ' (not built)' : ` (${formatBytes(result.quickAssistantBytes)})`}`)
   console.log(`  plugins   : ${result.pluginScripts} script(s) -> ${result.profile}${result.pluginScripts === 0 ? ' (skipped)' : ''}`)
@@ -1359,7 +1396,7 @@ export function buildDesktop(options = {}) {
  * | --- | --- | --- |
  * | `DSH_HOME` | `<runtime root>/.dsh` | the app creates its own `profiles/desktop` beside the existing `profiles/web` instead of starting an unrelated home |
  * | `DSH_GUI_ROOT` | the repository | plugins that need the checkout (the desktop auto-update plugin runs `git` against it) read this instead of walking up from `cwd`, which for a landed app under the runtime root never reaches the repository |
- * | `DSH_TABS_VIEW_MODULE` | `<repository>/desktop/tabs-view/main.mjs` | the main-process patch imports this module after `createMainWindow()`; without it the preload still exposes `window.dshDesktop.tabViews` and every call rejects with `No handler registered for 'dsh-tabs:create'` |
+ * | `DSH_TABS_VIEW_MODULE` | `<repository>/desktop/tabs-view/main.mjs` | dev override for the tab view layer: the main-process patch imports this module after `createMainWindow()`, ahead of the copy landed under the app's `resources/dsh-gui-tabs` |
  *
  * The variables a parent DSH runtime exports for its own host process are
  * dropped: they name the parent's installation, profile and session, and
@@ -1367,7 +1404,8 @@ export function buildDesktop(options = {}) {
  * Node option (`bad option: --user-data-dir=…`, exit code 9).
  *
  * An explicit `DSH_TABS_VIEW_MODULE` wins over the default, and the variable is
- * left unset when the module is absent from the checkout.
+ * left unset when the module is absent from the checkout: the landed copy under
+ * the app's `resources` still serves a direct launch.
  * @param {NodeJS.ProcessEnv} [baseEnv] - the launcher's environment.
  * @returns {NodeJS.ProcessEnv} the environment for the app process.
  */
@@ -1393,8 +1431,8 @@ export function runDesktop() {
     throw new Error(`desktop app not found at ${exe} — run "npm run build:desktop" first`)
   }
   const env = desktopAppEnvironment()
-  if (env.DSH_TABS_VIEW_MODULE === undefined) {
-    console.warn(`tabs view layer missing: ${TABS_VIEW_MODULE} — remote tabs will show the failure placeholder`)
+  if (env.DSH_TABS_VIEW_MODULE === undefined && !existsSync(LANDED_TABS_VIEW_MODULE)) {
+    console.warn(`tabs view layer missing: neither ${TABS_VIEW_MODULE} nor ${LANDED_TABS_VIEW_MODULE} exists — remote tabs fall back to the webview layer`)
   }
   const child = spawn(exe, [], {
     cwd: LANDING,

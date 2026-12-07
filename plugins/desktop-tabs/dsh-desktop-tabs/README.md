@@ -231,14 +231,12 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 - **标题**：主进程把视图的 `page-title-updated` 转发给页面；激活标签收到标题后复用
   `window-title.ts` 接管窗口标题。
 - **启用方式**：主进程模块 `desktop/tabs-view/main.mjs` 由构建期补丁在
-  `createMainWindow()` 之后按 `DSH_TABS_VIEW_MODULE` 动态导入并调用
-  `installTabsViews(window, shortcuts)`：第二个参数是主进程 `keyboard` 模块的输入适配器
-  （见下节「native 视图的转接与输入路由」）。`npm run desktop` 与快捷方式 shim 都会把该
-  变量指向 `<仓库根>/desktop/tabs-view/main.mjs`（`scripts/desktop.mjs` 的
-  `desktopAppEnvironment()`；显式设置时以调用方为准）；直接启动应用 exe 而不设该变量时
-  preload 仍暴露 `tabViews`，但 `create` 以 `No handler registered for 'dsh-tabs:create'`
-  拒绝，远端标签显示失败占位。客户端因此在挂载标签栏前用一次无副作用的
-  `setBounds`（未知 tab id）探测 handler 是否安装（`bridge.ts` 的 `tabViewsAnswering()`）：
+  `createMainWindow()` 之后导入并调用 `installTabsViews(window, shortcuts)`：第二个参数是
+  主进程 `keyboard` 模块的输入适配器（见下节「native 视图的转接与输入路由」）。模块按
+  `DSH_TABS_VIEW_MODULE`（开发期覆盖，`npm run desktop` 会指向检出里的最新副本）或
+  `resources/dsh-gui-tabs/main.mjs`（`build:desktop` 落位进应用包的副本）解析，因此直接
+  双击 `DeepSeek Harness.exe` 也能注册 `dsh-tabs:*`。客户端在挂载标签栏前用一次无副作用
+  的 `setBounds`（未知 tab id）探测 handler 是否安装（`bridge.ts` 的 `tabViewsAnswering()`）：
   探测失败时整个标签栏挂载到 leased `<webview>` 层，与没有 native 层的外壳行为一致，
   不再出现失败占位。
 - **未实现**：删除标签时的分区清理。
