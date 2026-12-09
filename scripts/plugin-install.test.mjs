@@ -16,7 +16,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,6 +29,7 @@ import {
   parseNpmrc,
   reinstallRequested,
   releaseAgeHours,
+  reportIncompatiblePlugins,
   resolveInstallableSpec,
   resolveLatestSpec,
 } from './plugin-install.mjs'
@@ -173,6 +174,48 @@ test('a link: dependency is skipped only when it resolves to this package', (t) 
   rmSync(link, { force: true })
   symlinkSync(otherDir, link, process.platform === 'win32' ? 'junction' : 'dir')
   assert.equal(linkDependencyUpToDate(profileDir, packageDir, 'dsh-demo-link', manifest, null), false)
+})
+
+test('an installed plugin the running dsh rejects is reported but not removed', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-gui-plugin-report-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profiles', 'web')
+  const packageDir = join(profileDir, 'node_modules', 'dsh-demo-stale')
+  mkdirSync(packageDir, { recursive: true })
+  writeFileSync(
+    join(profileDir, 'package.json'),
+    JSON.stringify({ name: 'dsh-profile-web', dependencies: { 'dsh-demo-stale': '1.0.0' } }, null, 2),
+  )
+  writeFileSync(
+    join(packageDir, 'package.json'),
+    JSON.stringify({ name: 'dsh-demo-stale', version: '1.0.0', engines: { dsh: '>=0.2.0-rc.1 <0.2.1-0' } }),
+  )
+  // Stand-in for the runtime's own evaluator: any engines.dsh declaration is
+  // rejected, so the report path needs no real dsh installation.
+  const evaluator = join(root, 'evaluator.cjs')
+  writeFileSync(evaluator, [
+    "'use strict'",
+    "exports.getDshRuntimeVersion = () => '0.2.3-alpha.4'",
+    'exports.readProfileVersionExemptions = () => ({})',
+    "exports.evaluatePluginCompatibility = (manifest) => manifest.engines?.dsh === undefined ? undefined : {",
+    "  name: manifest.name, version: manifest.version, runtimeVersion: '0.2.3-alpha.4',",
+    "  requirements: { 'engines.dsh': manifest.engines.dsh }, exempted: false,",
+    '}',
+    '',
+  ].join('\n'))
+
+  const rejected = reportIncompatiblePlugins({
+    dshHome: root,
+    profile: 'web',
+    compatibilityModule: evaluator,
+    runtimeVersion: '0.2.3-alpha.4',
+  })
+
+  assert.deepEqual(rejected.map((item) => item.name), ['dsh-demo-stale'])
+  assert.deepEqual(rejected[0].requirements, { 'engines.dsh': '>=0.2.0-rc.1 <0.2.1-0' })
+  const profile = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+  assert.equal(profile.dependencies['dsh-demo-stale'], '1.0.0')
+  assert.equal(existsSync(join(packageDir, 'package.json')), true)
 })
 
 test('reinstall switches disable the fast path', (t) => {

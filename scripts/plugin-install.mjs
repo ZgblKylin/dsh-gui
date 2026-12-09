@@ -265,65 +265,48 @@ export function findIncompatiblePlugins(options = {}) {
 }
 
 /**
- * Remove installed direct dependencies the running dsh version rejects, so the
- * wrappers can install their pinned versions.
+ * Report installed direct dependencies the running dsh version rejects.
  *
- * A harness upgrade can leave the official plugin family (or a third-party
- * plugin) at a version the new admission gate refuses. The gate then rejects the
- * next profile write — `dsh plugin add` exits non-zero because the profile still
- * carries the stale package — which is exactly what happened on the first
- * dsh-v0.2.1-rc.2 build. Scanning, removing and then continuing lets every
- * wrapper reinstall its own pin instead of failing on another wrapper's stale
- * dependency. The removal runs with a single `dsh plugin remove` so the profile
- * is reconciled once; afterwards the scan repeats and any surviving rejection
- * fails the build with the remaining names.
- * @param {{ dshHome?: string, profile?: string, carrier?: string | null,
- *   compatibilityModule?: string, runtimeVersion?: string }} [options] - the
- *   desktop step passes its carrier CLI and freshly built evaluator explicitly.
- * @returns {string[]} removed dependency names (empty when nothing was stale).
+ * A harness upgrade can leave the previous build's plugin family in the
+ * profile, at a version whose declared dsh range predates the running release.
+ * Such a range does not prove the plugin cannot load: the harness keeps an
+ * unchanged installed dependency when another package is added, and profile
+ * startup disables and reports the rows the running release refuses. A package
+ * this repository does not own has no later step to reinstall it, so the scan
+ * reports the package instead of removing it and names the requirement that
+ * failed, which lets the operator upgrade the plugin or grant the exact
+ * version.
+ * @param {{ dshHome?: string, profile?: string, compatibilityModule?: string,
+ *   runtimeVersion?: string }} [options] - the desktop step passes the freshly
+ *   built evaluator and its version explicitly.
+ * @returns {{ name: string, version: string, spec: string,
+ *   requirements: Record<string, string> }[]} the rejected installed packages,
+ *   still installed.
  */
-export function pruneIncompatiblePlugins(options = {}) {
+export function reportIncompatiblePlugins(options = {}) {
   const dshHome = options.dshHome ?? WEB_HOME
   const profile = options.profile ?? profileName
-  const cliCarrier = options.carrier ?? carrier
+  if (!existsSync(join(dshHome, 'profiles', profile, 'package.json'))) {
+    console.log(`  no ${profile} profile yet — skipping the compatibility report`)
+    return []
+  }
   const found = findIncompatiblePlugins({ ...options, dshHome, profile })
   if (found.unavailable) {
     console.log('  compatibility scan skipped: the running dsh exposes no profile compatibility evaluator')
     return []
   }
-  if (found.incompatible.length === 0) return []
-  console.log(`\n==> remove ${found.incompatible.length} installed plugin(s) dsh ${found.runtimeVersion} rejects`)
+  if (found.incompatible.length === 0) {
+    console.log(`  no installed plugin declares a dsh requirement that rejects ${String(found.runtimeVersion)}`)
+    return []
+  }
+  console.log(`\n==> ${found.incompatible.length} installed plugin(s) declare a dsh requirement that rejects ${String(found.runtimeVersion)}`)
   for (const item of found.incompatible) {
     const requirements = Object.entries(item.requirements).map(([name, range]) => `${name}@${range}`).join(', ')
     console.log(`  ${item.name}@${item.version} (${item.spec}) — ${requirements}`)
   }
-  // A carrier owns its profile's store; pinning this repository's store would
-  // make pnpm refuse that profile with ERR_PNPM_UNEXPECTED_STORE.
-  if (cliCarrier === null) pinProfileStore(found.profileDir)
-  const names = found.incompatible.map((item) => item.name)
-  // A profile left half-upgraded by a failed build can hold a lockfile whose
-  // entries were published inside pnpm's minimumReleaseAge window; verifying or
-  // re-resolving it then aborts with ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION or
-  // ERR_PNPM_RESOLUTION_POLICY_VIOLATIONS_UNHANDLED, which no non-interactive
-  // caller can answer. This cleanup repairs the profile, so the age policy is
-  // disabled for that one command: the exact pins and exclusions in the wrappers
-  // still govern what the later installs may pick.
-  const removeArgs = ['plugin', '--profile', profile, 'remove', ...names, '--config.minimumReleaseAge=0']
-  try {
-    runProfileCommand(dshHome, profile, cliCarrier, removeArgs)
-  } catch (error) {
-    // A lockfile/node_modules tree that pnpm cannot reconcile blocks the
-    // removal; reinstall the recorded dependencies once and retry.
-    console.log(`  removal failed (${error.message}); repairing the profile install and retrying once`)
-    runProfileCommand(dshHome, profile, cliCarrier, ['plugin', '--profile', profile, 'install', '--config.minimumReleaseAge=0'])
-    runProfileCommand(dshHome, profile, cliCarrier, removeArgs)
-  }
-  const remaining = findIncompatiblePlugins({ ...options, dshHome, profile })
-  if (remaining.incompatible.length > 0) {
-    throw new Error(`installed plugins are still incompatible with dsh ${String(remaining.runtimeVersion)} after removal: ${remaining.incompatible.map((item) => `${item.name}@${item.version}`).join(', ')}`)
-  }
-  console.log(`removed ${String(names.length)} incompatible plugin(s); the wrappers below reinstall their pinned versions`)
-  return names
+  console.log('  kept in the profile: startup disables and reports a row it rejects; update the plugin or accept the exact version with')
+  console.log(`  "dsh plugin --profile ${profile} allow-version <package@version> --dsh-version ${String(found.runtimeVersion)} --accept-risk"`)
+  return found.incompatible
 }
 
 /**

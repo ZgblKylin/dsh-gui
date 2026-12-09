@@ -97,7 +97,7 @@ import {
   resolveCargo,
   run,
 } from './toolchain.mjs'
-import { pruneIncompatiblePlugins, recordNpmInstall } from './plugin-install.mjs'
+import { recordNpmInstall, reportIncompatiblePlugins } from './plugin-install.mjs'
 import { resolveDownloadProxy } from './proxy-environment.mjs'
 import { buildDesktop, runDesktop } from './desktop.mjs'
 import { installWslWorkarounds } from '../plugins/harness/wsl-workarounds.mjs'
@@ -477,12 +477,14 @@ function installPluginScripts(options = {}) {
     console.log('No plugin install scripts under plugins/ — nothing to build or install.')
     return
   }
-  // A harness upgrade can leave the profile with a plugin version the new
-  // admission gate rejects; the next `dsh plugin add` would then fail before any
-  // wrapper runs. Scan with this runtime's own evaluator and remove those stale
-  // installs so every wrapper below installs its pinned version instead.
-  step('Remove installed plugins the running dsh rejects', () => {
-    pruneIncompatiblePlugins()
+  // A harness upgrade can leave the profile with plugin versions whose declared
+  // dsh range no longer covers the running release. The scan uses this runtime's
+  // own evaluator and reports those packages without removing them: startup
+  // disables and reports a row it rejects, and an unrelated `dsh plugin add`
+  // keeps an unchanged installed dependency. A plugin this repository does not
+  // own has no later step to reinstall it, so the report is the whole action.
+  step('Report installed plugins the running dsh rejects', () => {
+    reportIncompatiblePlugins()
   })
   step('Run plugin install scripts', () => {
     for (const script of scripts) {

@@ -55,13 +55,15 @@ wrappers delegate the shared pipeline to `scripts/plugin-install.mjs` and
 only own their id, package directory, and optional mount entry:
 
 Before any wrapper runs, the build asks the running dsh installation's own
-compatibility evaluator which installed direct dependencies the admission gate
-rejects and removes them with one `dsh plugin remove`. A harness upgrade leaves
-the previous build's plugin family in the profile; without that scan the first
-`dsh plugin add` is refused before any wrapper can install its tracked version.
-The desktop build runs the same scan for the desktop profile before its plugin
-step, using the freshly built source tree as the evaluator. Every removal is
-logged with the rejected requirement; a package no wrapper installs stays removed.
+compatibility evaluator which installed direct dependencies the running release
+rejects, and logs each package with the requirement that failed. It never
+removes them: a declared range that predates the running release does not prove
+the plugin cannot load, and a package no wrapper owns has no later step to
+reinstall it. The profile keeps the package, startup disables and reports the
+rows the running release refuses, and the operator either upgrades the plugin
+or grants the exact version with `dsh plugin allow-version`. The desktop build
+runs the same scan for the desktop profile before its plugin step, using the
+freshly built source tree as the evaluator.
 
 1. build the package in place when it declares a `build` script (pinned
    toolchain pnpm + shared store),

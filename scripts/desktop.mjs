@@ -59,7 +59,7 @@ import {
   run,
 } from './toolchain.mjs'
 import { submoduleRevision, submoduleVersion } from './harness-runtime.mjs'
-import { pruneIncompatiblePlugins } from './plugin-install.mjs'
+import { reportIncompatiblePlugins } from './plugin-install.mjs'
 import { removeTree } from './remove-tree.mjs'
 
 /** Desktop build workspace under the runtime root. */
@@ -1199,18 +1199,18 @@ function installDesktopPlugins(options) {
       throw new Error(`a DeepSeek Harness instance is running — quit it before installing into ${DESKTOP_PROFILE}`)
     }
     ensureDesktopProfile()
-    // The desktop profile can hold the previous build's official plugin family,
-    // which the new admission gate rejects; removing those stale installs first
-    // is what lets the wrappers below reinstall their pinned versions instead of
-    // failing on a gate rejection. The freshly built source tree supplies the
-    // evaluator, so the scan uses this build's rules rather than an older
+    // The desktop profile can hold the previous build's plugin family, whose
+    // declared dsh range may not cover this build. The scan reports those
+    // packages without removing them: startup disables and reports a row the
+    // running release rejects, and only a version this build actively touches
+    // has to satisfy the gate. The freshly built source tree supplies the
+    // evaluator, so the report uses this build's rules rather than an older
     // repository runtime.
     const compatibilityModule = join(SOURCE, 'packages', 'boot', 'app-boot', 'lib', 'index.js')
     const runtimeVersion = submoduleVersion(ROOT)
-    pruneIncompatiblePlugins({
+    reportIncompatiblePlugins({
       dshHome: WEB_HOME,
       profile: 'desktop',
-      carrier: DESKTOP_CLI,
       ...(existsSync(compatibilityModule) ? { compatibilityModule } : {}),
       ...(runtimeVersion === null ? {} : { runtimeVersion }),
     })
