@@ -90,13 +90,13 @@ Auto review 本体从被审 agent 的最新请求头取 provider 与 model，没
 
 | 项 | 位置 | 说明 |
 | --- | --- | --- |
-| `@deepseek-ai/dsh-browser-use@0.2.3-alpha.4` | web profile | 独占具名浏览器提供方注册服务（`ctx.browserUse`），一次只允许激活一个提供方 |
-| `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.2.3-alpha.4` | web profile | 通过 `@playwright/mcp` 的逐 Session Chromium 浏览器工具（工具名 `mcp__playwright-mcp__<tool>`） |
+| `@deepseek-ai/dsh-browser-use@0.3.0-alpha.1` | web profile | 独占具名浏览器提供方注册服务（`ctx.browserUse`），一次只允许激活一个提供方 |
+| `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.3.0-alpha.1` | web profile | 通过 `@playwright/mcp` 的逐 Session Chromium 浏览器工具（工具名 `mcp__playwright-mcp__<tool>`） |
 
-两个包都精确 pin `0.2.3-alpha.4`，与本仓库 pinned 的 `dsh-v0.2.3-alpha.4` 运行时
-配套（Playwright MCP 提供方的 `@deepseek-ai/dsh*` peer 全部指向 `0.2.3-alpha.4`）。
+两个包都精确 pin `0.3.0-alpha.1`，与本仓库 pinned 的 `dsh-v0.3.0-alpha.1` 运行时
+配套（Playwright MCP 提供方的 `@deepseek-ai/dsh*` peer 全部指向 `0.3.0-alpha.1`）。
 **这个 pin 必须随 harness 同批移动**：准入闸门拿运行中的 dsh 版本逐条比对每个
-`@deepseek-ai/dsh*` peer，peer 指向更早运行时的包会被 0.2.3-alpha.4 的准入闸门拒绝。
+`@deepseek-ai/dsh*` peer，peer 指向更早运行时的包会被 0.3.0-alpha.1 的准入闸门拒绝。
 dsh 家族实验包的 npm `latest` dist-tag 落后于已发布的 prerelease，不能通过
 `@latest` 或范围解析。均为 prerelease，进不了 Community Market。核心服务先装：
 提供方 inject `browserUse`。
@@ -259,9 +259,14 @@ node plugins/harness/cua-windows.mjs
 
 | 项 | 位置 | 说明 |
 | --- | --- | --- |
-| `@deepseek-ai/dsh-client-ui-sidechat@0.2.3-alpha.4` | web / desktop profile | `/side` 命令、`sidechat` 资源提供者与右侧栏 tab 类型；Host 半提供 `sidechat.fork` Remote 与 `sideConversations` 投影，向来源会话追加一条 `plugin:client-ui-sidechat/forked` 记录 |
+| `@deepseek-ai/dsh-client-ui-sidechat@0.3.0-alpha.1` | web / desktop profile | `/side` 命令、`sidechat` 资源提供者与右侧栏 tab 类型；Host 半提供 `sidechat.fork` / `sidechat.archiveUnused` Remote 与 `sideConversations` 投影，向来源会话追加一条 `plugin:client-ui-sidechat/forked` 记录 |
 
-精确 pin `0.2.3-alpha.4`，与 pinned 的 `dsh-v0.2.3-alpha.4` 运行时配套；pin 随 harness 升级流程同批改写。
+精确 pin `0.3.0-alpha.1`，与 pinned 的 `dsh-v0.3.0-alpha.1` 运行时配套；pin 随 harness 升级流程同批改写。
+
+`0.3.0-alpha.1` 再次重写两侧实现：右侧栏开始页的「侧边对话」入口卡片、消息选区悬浮
+胶囊里的「侧边对话」操作、`sidechat.new` 快捷键（Windows 为 `Ctrl + Alt + S`）与
+未产生任何消息就关闭 tab 时的静默归档。bundle patch 与 `ui-sidechat` 行未变，本 wrapper
+除 pin 外无需改动。
 
 自 `0.2.3-alpha.4` 起该包不再是「惰性 Host 入口」：分叉改由 Host 自己的 `sidechat.fork`
 Remote 完成（在 Host 观察到的最后一个已结束回合处切分、写 `origin: 'side'` 与
@@ -387,4 +392,4 @@ dsh plugin --profile web remove @deepseek-ai/dsh-experimental-computer-use-cua-d
   装好且挂载完整时，`installNpmPlugin` 直接跳过该包的安装，`npm run rebuild` /
   `DSH_PLUGIN_REBUILD=1` 可强制重装。
 - 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与侧栏对话的 npm 包经 `installNpmPlugin` 安装（Computer Use 由官方 bundle 提供，`cua-windows.mjs` 只启用开关并清理旧的 helper 覆盖），`auto-review-model` 走 `installPlugin`（in-tree 包、无 build 脚本），每个 installer 也可单独运行。Browser Use 是唯一用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），写入两行 insert（提供方行带 `config`）。`auto-review-model` 与侧栏对话都声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此对 browser-use、cua-windows 与 sidechat 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
-- Browser Use 与侧栏对话的 npm 包都不传 `exempt`：Browser Use 的 `@deepseek-ai/dsh*` peer 被 0.2.3-alpha.4 的准入闸门接受，侧栏对话自 `0.2.3-alpha.4` 起声明的四条 `@deepseek-ai/dsh*` peer 正是 `0.2.3-alpha.4`，同样被闸门接受；例外只用于上游尚未适配 0.2 的包（见 `plugins/README.md`）。`auto-review-model` 是 in-tree 包，没有 peer 声明，不进入准入闸门。
+- Browser Use 与侧栏对话的 npm 包都不传 `exempt`：Browser Use 的 `@deepseek-ai/dsh*` peer 被 0.3.0-alpha.1 的准入闸门接受，侧栏对话自 `0.2.3-alpha.4` 起声明的四条 `@deepseek-ai/dsh*` peer 随 harness 指向 `0.3.0-alpha.1`，同样被闸门接受；例外只用于上游尚未适配当前运行时的包（见 `plugins/README.md`）。`auto-review-model` 是 in-tree 包，没有 peer 声明，不进入准入闸门。

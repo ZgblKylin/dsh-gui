@@ -57,16 +57,19 @@ insert（手写会双挂载，报 `duplicate loader entry id`）。
 - **准入**：manifest 没有 `engines.dsh`，闸门按 `@deepseek-ai/dsh*` peer 判定：
   `@deepseek-ai/dsh`、`dsh-llm`、`dsh-client-connection`、
   `dsh-client-ui-conversation`、`dsh-client-ui-renderer`、`dsh-client-ui-slots`
-  六条均为 `^0.2.0-rc.2`（等价 `>=0.2.0-rc.2 <0.3.0-0`），本仓库 pin 的
-  `dsh-v0.2.3-alpha.4` 落在区间内，安装期预检与启动期挂载都通过，**无需**精确版本
-  例外（对照 `commandcode-provider`）。包另声明一条非 dsh 的
+  六条均为 `^0.2.0-rc.2`（等价 `>=0.2.0-rc.2 <0.3.0-0`），上界不接纳本仓库 pin 的
+  `dsh-v0.3.0-alpha.1`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
+  （`compatibility.json` 记录该例外，随下一个 harness 版本失效），安装期预检与启动期
+  挂载都通过。`/dsh-pause` 路由的信任围栏依赖已被移除的
+  `connection.requestRejection`，由本仓库 in-tree 的 `connection-compat` 按
+  `connection.admit()` 补回，两者成对保留。包另声明一条非 dsh 的
   `@deepseek-ai/schemastery >=3.18.0` peer（Config schema 依赖），闸门不评估它。
 - **`engines.node`**：包声明 `>=26.3.1`，与 harness 的 `^24.22.3 || >=26.13.1`
   不同。profile 的 pnpm 未开 `engine-strict`，安装只告警不拒绝；发布产物是纯
   ESM + React，不依赖 Node 26 专有 API（本仓库在 pinned harness 上做了安装与启动
   冒烟验证）。
-- **`dsh.client.inject`**：声明里列出的 `@deepseek-ai/dsh-client-runtime` 在
-  0.2.3-alpha.4 中已不存在。该字段是 informational 的包名边缘（preflight 展示与
+- **`dsh.client.inject`**：声明里列出的 `@deepseek-ai/dsh-client-runtime`
+  在当前运行时中早已不存在。该字段是 informational 的包名边缘（preflight 展示与
   HMR 对比），不参与 entry 激活排序，组合与客户端加载都会跳过缺席的行；插件真正的
   依赖是 Cordis 服务 inject——host 半 `connection` / `agents`，浏览器半
   `slots` / `connection` / `conversation`，均随 base 与 web-app bundle 就绪。因此

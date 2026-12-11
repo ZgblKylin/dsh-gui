@@ -5,10 +5,15 @@
 //   registry 的 latest 精确版本并安装该版本，已装同一版本时跳过；上游发布新版本后
 //   重跑本脚本即可升级，仓库内不维护版本号。与其它 npm 型 wrapper 同一通道。
 //
-// 兼容性：9 条 `@deepseek-ai/dsh*` peer 均为 `^0.2.0-rc.1`，经准入闸门的
-//   `semver.satisfies(..., { includePrerelease: true })` 判定覆盖本仓库 pin 的 harness
-//   `0.2.3-alpha.4`，安装期准入预检与启动期 bundle 层挂载都通过，因此不需要
-//   installNpmPlugin 的 `exempt` 例外。host 半 inject 为
+// 兼容性：9 条 `@deepseek-ai/dsh*` peer 均为 `^0.2.0-rc.1`（等价
+//   `>=0.2.0-rc.1 <0.3.0-0`），上界不接纳本仓库 pin 的 harness
+//   `dsh-v0.3.0-alpha.1`，且上游尚无覆盖 0.3 线的发布，因此本 wrapper 传
+//   `exempt` 按精确版本接受风险：准入闸门因此放行该版本，启动期 bundle 层不再
+//   被跳过。例外按「精确包版本 + 精确运行时版本」生效，下一次 harness 升级自动
+//   失效。0.3.0-alpha.1 的接口核查（`git diff dsh-v0.2.3-alpha.4..dsh-v0.3.0-alpha.1`）
+//   显示它 inject 的服务（host webserver / agentDefaultModel / credentials / llm /
+//   commands / connection，browser slots / locale / connection / remote /
+//   remote.commands / commandUi）与客户端插槽均未改签名。host 半 inject 为
 //   `webServer / agentDefaultModel / credentials / llm / commands / connection`：其中
 //   `agentDefaultModel` 由本仓库 pin 的 base bundle
 //   （@deepseek-ai/dsh-agent-default-model）提供，其余服务随 base 与 web-app bundle
@@ -37,7 +42,17 @@ const ID = 'dsh-pet'
 // 跟踪 registry 的 latest，精确版本由共享流水线在安装时解析。
 const PACKAGE_SPEC = 'dsh-pet@latest'
 
-await installNpmPlugin({ id: ID, packageSpec: PACKAGE_SPEC })
+await installNpmPlugin({
+  id: ID,
+  packageSpec: PACKAGE_SPEC,
+  exempt:
+    'The current dsh-pet release declares nine @deepseek-ai/dsh* peers at ^0.2.0-rc.1, '
+    + 'whose <0.3.0-0 upper bound excludes the pinned dsh-v0.3.0-alpha.1 runtime, and '
+    + 'upstream has published no release covering the 0.3 line; the exact version is '
+    + 'accepted as risked until upstream widens the range. The exemption is keyed by '
+    + 'exact package version and exact runtime version, so the next harness upgrade '
+    + 'invalidates it.',
+})
 
 // 注入只在该插件实际位于 profile 时执行（默认跳过时没有包可注入，也不该留孤儿配置）。
 // profile 用 hoisted linker（pinProfileStore 写入），包落在 node_modules/dsh-pet。

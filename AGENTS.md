@@ -205,7 +205,7 @@ Market 是社区开发的开放插件市场，只消费 npm package，**不发�
   - `cli-reference.md` — profile 组合、`dsh plugin add` 与 bundles reconcile 行为
   - `app-boot-profile.ts` — profile 模板、profile 目录与 bundle 层加载契约（`loadProfileDirectory` / `loadProfile`）
   - `package-manifest-types.ts` — `package.json.dsh` 的声明类型，含 `DshBundleManifest`（bundle 层契约）
-  - `packages-bundle/` — 官方内置 bundle（base / web-app / headless / acp-app / sdk-app / sdk-minimal）的 patch 层实例
+  - `packages-bundle/` — 官方内置 bundle（base / web-app / headless / acp-app / sdk-app / sdk-preset / sdk-minimal）的 patch 层实例
 - `docs/dsh-gui`: 本仓库（dsh-gui）文档
 - `global_template.agents/docs`: 用户级参考文档模板（构建时安装到 `<DSH_HOME>/docs/`，普通文件缺失才装）：`行文规范.md` 与第三方设计参考子模块 `awesome-design-md/`（[VoltAgent/awesome-design-md](https://github.com/VoltAgent/awesome-design-md)，Google Stitch DESIGN.md 资料集；构建时把其 `design-md/` 内容整体覆盖到 `<DSH_HOME>/docs/awesome-design-md/`，属只读参考，不含仓库工程文件，供 UI / 视觉一致性任务按需读取）
 - `plugins/<id>/<package>/docs`: in-tree 插件文档（npm 型插件见上游仓库的 `README.md` 与 `docs/`）

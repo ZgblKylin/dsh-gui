@@ -133,7 +133,7 @@ Electron 与 electron-builder 的下载镜像不硬编码，而是从 npm regist
 
 `syncSource` 的脏检出检查对补丁文件例外：未提交改动全部是补丁文件时，构建先还原它们再继续；存在其他改动时仍按原规则中止。该例外只用于恢复上一次构建中断留下的状态。
 
-当前补丁针对两处上游步骤：DevTools 的发布（`rename` 对 `EPERM`、`EACCES` 与 `EBUSY` 逐次退避重试，重试耗尽后改用递归复制），以及打包链末尾 packaged-runtime smoke 的受控跳过（见「已知上游缺陷与规避」）。带 `env` 的补丁项只在该环境变量非空时应用；`build-desktop` 在进入构建链前把两处 smoke 的变量默认设为 `1`，因此两条跳过默认生效，把变量设为空字符串即恢复原行为。升级 `deepseek-harness` 后若锚点失配，按新文件内容更新 `SOURCE_PATCHES`。
+当前补丁覆盖三处上游步骤：DevTools 的发布（`rename` 对 `EPERM`、`EACCES` 与 `EBUSY` 逐次退避重试，重试耗尽后改用递归复制），打包链末尾 packaged-runtime smoke 的受控跳过（见「已知上游缺陷与规避」），以及 app-cast Windows helper 的编译（其 C++/WinRT 源仍包含 `<experimental/coroutine>`，MSVC 14.52 会把它变成 `STL1011` 静态断言，补丁给 `cl` 增加 `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` 定义）。带 `env` 的补丁项只在该环境变量非空时应用；`build-desktop` 在进入构建链前把两处 smoke 的变量默认设为 `1`，因此两条跳过默认生效，把变量设为空字符串即恢复原行为。升级 `deepseek-harness` 后若锚点失配，按新文件内容更新 `SOURCE_PATCHES`。
 
 ## 未签名与 SmartScreen
 

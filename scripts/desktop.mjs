@@ -154,6 +154,12 @@ const PROFILE_INIT_TIMEOUT_MS = 120_000
  * Linux), and it stops returning the same way once its own assertions pass.
  * Its `env` variable skips that one invocation; the two macOS call sites keep
  * their smoke, because the anchor they share is not unique.
+ *
+ * `app-cast/native/build.mjs` compiles the Windows window-capture helper, whose
+ * C++/WinRT sources still include `<experimental/coroutine>`. MSVC 14.52
+ * (Visual Studio 18) turns that include into a hard `STL1011` static assert
+ * unless `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` is defined, so
+ * the compiler invocation gains that define; it suppresses the assert only.
  */
 const SOURCE_PATCHES = [
   {
@@ -353,6 +359,18 @@ const SOURCE_PATCHES = [
           '    void import(tabsViewSpecifier)',
           '      .then((module: { installTabsViews?: (window: BrowserWindow, input: { attachNativeGuest(window: BrowserWindow, contents: Electron.WebContents, name: string): () => void }) => void }) => module.installTabsViews?.(window, shortcuts))',
           "      .catch((error: unknown) => { console.error('tabs view bootstrap failed', error) })",
+        ].join('\n'),
+      },
+    ],
+  },
+  {
+    file: 'packages/experimental/app-cast/native/build.mjs',
+    replacements: [
+      {
+        before: "    '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/utf-8', '/D_WIN32_WINNT=0x0A00',",
+        after: [
+          "    '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/utf-8', '/D_WIN32_WINNT=0x0A00',",
+          "    '/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS',",
         ].join('\n'),
       },
     ],
