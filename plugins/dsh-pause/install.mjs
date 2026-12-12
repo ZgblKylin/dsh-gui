@@ -24,19 +24,25 @@
  * 准入：manifest 没有 `engines.dsh`，app-boot 闸门逐条比对 `@deepseek-ai/dsh*` peer：
  * `@deepseek-ai/dsh`、`dsh-llm`、`dsh-client-connection`、`dsh-client-ui-conversation`、
  * `dsh-client-ui-renderer`、`dsh-client-ui-slots` 六条都是 `^0.2.0-rc.2`（等价
- * `>=0.2.0-rc.2 <0.3.0-0`，按 includePrerelease 判定），本仓库 pin 的 harness
- * `dsh-v0.2.3-alpha.4` 落在区间内，安装期预检与启动期 bundle 层挂载都通过，因此
- * 不需要 `installNpmPlugin` 的 `exempt` 例外。
+ * `>=0.2.0-rc.2 <0.3.0-0`，按 includePrerelease 判定），上界不接纳本仓库 pin 的
+ * harness `dsh-v0.3.0-alpha.1`，上游尚无覆盖 0.3 线的发布，因此本 wrapper 传
+ * `exempt` 按精确版本接受风险；例外按「精确包版本 + 精确运行时版本」生效，下一次
+ * harness 升级自动失效。
  *
- * 两处声明与 0.2.3-alpha.4 的差异，均不影响加载：
+ * 路由围栏依赖的 `connection.requestRejection` 在 dsh 0.2.3 已被移除，本工程的
+ * `plugins/connection-compat` 在同一 host 上把它按 `connection.admit()` 重新装回；
+ * 0.3.0-alpha.1 仍只有 `admit`，两个插件因此仍是成对依赖，卸载本插件或
+ * connection-compat 都会让 `/dsh-pause` 路由失败。
+ *
+ * 两处声明与当前运行时的差异，均不影响加载：
  * - `engines.node` 声明 `>=26.3.1`，与 harness 自己的 `^24.22.3 || >=26.13.1` 不同。
  *   profile 的 pnpm 未开 `engine-strict`，安装只告警不拒绝；发布产物不依赖 Node 26
  *   专有 API。
- * - `dsh.client.inject` 列出 `@deepseek-ai/dsh-client-runtime`，该包在 0.2.3-alpha.4
- *   中已不存在。`dsh.client.inject` 是 informational 的包名边缘（preflight 展示与
- *   HMR 对比），不参与 entry 激活排序，组合与客户端加载都会跳过缺席的行；插件真正
- *   的依赖是 Cordis 服务 inject——host 半 `connection` / `agents`，浏览器半
- *   `slots` / `connection` / `conversation`，这些服务随 base 与 web-app bundle 就绪。
+ * - `dsh.client.inject` 列出 `@deepseek-ai/dsh-client-runtime`，该包早已不存在。
+ *   `dsh.client.inject` 是 informational 的包名边缘（preflight 展示与 HMR 对比），
+ *   不参与 entry 激活排序，组合与客户端加载都会跳过缺席的行；插件真正的依赖是
+ *   Cordis 服务 inject——host 半 `connection` / `agents`，浏览器半 `slots` /
+ *   `connection` / `conversation`，这些服务随 base 与 web-app bundle 就绪。
  *
  * npm 包名会由共享流水线登记到 `<DSH_HOME>/gui/npm-installs.json`，桌面壳的更新
  * 检查据此区分 npm 安装与源码安装（见 `scripts/plugin-install.mjs` 的
@@ -51,4 +57,11 @@ import { installNpmPlugin } from '../../scripts/plugin-install.mjs'
 await installNpmPlugin({
   id: 'dsh-pause',
   packageSpec: 'dsh-pause@latest',
+  exempt:
+    'The current dsh-pause release declares six @deepseek-ai/dsh* peers at ^0.2.0-rc.2, '
+    + 'whose <0.3.0-0 upper bound excludes the pinned dsh-v0.3.0-alpha.1 runtime, and '
+    + 'upstream has published no release covering the 0.3 line; the exact version is '
+    + 'accepted as risked until upstream widens the range. The exemption is keyed by '
+    + 'exact package version and exact runtime version, so the next harness upgrade '
+    + 'invalidates it.',
 })

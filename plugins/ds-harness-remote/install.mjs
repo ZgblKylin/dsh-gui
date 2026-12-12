@@ -22,9 +22,9 @@
  * insert（那会 double-mount）。
  *
  * 准入：manifest 无 `engines.dsh`，app-boot 闸门逐条比对 `@deepseek-ai/dsh*` peer
- * （`@deepseek-ai/dsh-settings`、`dsh-api-gateway`、`dsh-client-*` 等为
- * `>=0.2.2-0 <0.2.3-0`），按 `includePrerelease` 判定时 pinned harness
- * `dsh-v0.2.3-alpha.4` 落在区间内，无需精确版本例外。
+ * （`@deepseek-ai/dsh-settings`、`dsh-api-gateway`、`dsh-client-*` 等为多段区间，
+ * 0.6.10 起末段为 `>=0.3.0-alpha.1`），按 `includePrerelease` 判定时 pinned harness
+ * `dsh-v0.3.0-alpha.1` 落在区间内，无需精确版本例外。
  *
  * 依赖：`ws`、`zod`、`qrcode`、`@xterm/headless`、`@xterm/addon-serialize`、
  * `@deepseek-ai/schemastery`；`optionalDependencies` 含原生 WebRTC 模块

@@ -22,11 +22,12 @@
  *
  * 准入：manifest 没有 `engines.dsh`，app-boot 闸门逐条比对 `@deepseek-ai/dsh*` peer：
  * `@deepseek-ai/dsh-agent`、`dsh-client-connection`、`dsh-llm`、`dsh-session`、
- * `dsh-storage-domain` 五条都是 `>=0.2.0-rc.2 <0.3.0-0`，本仓库 pin 的 harness
- * `dsh-v0.2.3-alpha.4` 按 includePrerelease 落在区间内，安装期预检与启动期 bundle 层
- * 挂载都通过，因此不需要 `installNpmPlugin` 的 `exempt` 例外。
+ * `dsh-storage-domain` 五条都是 `>=0.2.0-rc.2 <0.3.0-0`，上界不接纳本仓库 pin 的
+ * harness `dsh-v0.3.0-alpha.1`，上游尚无覆盖 0.3 线的发布，因此本 wrapper 传
+ * `exempt` 按精确版本接受风险；例外按「精确包版本 + 精确运行时版本」生效，下一次
+ * harness 升级自动失效。
  *
- * 其余声明与 0.2.3-alpha.4 的差异，均不影响加载：
+ * 其余声明与当前运行时的差异，均不影响加载：
  * - `@deepseek-ai/cordis` peer 为 `^4.0.4 || ^4.0.5-alpha.1`（derivs Config schema
  *   依赖）：这是非 dsh 相关 peer，不进准入闸门；运行时 cordis 为 4.x 线，`4.1.0`
  *   满足 `^4.0.4`。
@@ -50,4 +51,11 @@ import { installNpmPlugin } from '../../scripts/plugin-install.mjs'
 await installNpmPlugin({
   id: 'dsh-you-should-know',
   packageSpec: 'dsh-you-should-know@latest',
+  exempt:
+    'The current dsh-you-should-know release declares five @deepseek-ai/dsh* peers at '
+    + '>=0.2.0-rc.2 <0.3.0-0, whose upper bound excludes the pinned dsh-v0.3.0-alpha.1 '
+    + 'runtime, and upstream has published no release covering the 0.3 line; the exact '
+    + 'version is accepted as risked until upstream widens the range. The exemption is '
+    + 'keyed by exact package version and exact runtime version, so the next harness '
+    + 'upgrade invalidates it.',
 })

@@ -31,9 +31,9 @@
   "license": "Unlicense",
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/dsh-llm": "^0.2.0-rc.2",
-    "@deepseek-ai/dsh-agent": "^0.2.0-rc.2",
-    "@deepseek-ai/dsh-brand": "^0.2.0-rc.2"
+    "@deepseek-ai/dsh-llm": "^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-agent": "^0.3.0-alpha.1",
+    "@deepseek-ai/dsh-brand": "^0.3.0-alpha.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
