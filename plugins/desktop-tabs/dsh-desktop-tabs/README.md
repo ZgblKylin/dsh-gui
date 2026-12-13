@@ -60,7 +60,7 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | client 半 | `src/client/window-title.ts` | 窗口标题层：激活的远程页面上报标题时接管主文档 `document.title`，切回本机/连接中/失败时恢复本机标题，接管期间被 harness 改写的本机标题会被记录并立即写回 |
 | client 半 | `src/client/webview-host.ts` | 远端 guest 的求值面（`executeJavaScript`），视图层与通知转接共用 |
 | client 半 | `src/client/notify-relay.ts` | 远端通知转接：向 guest 注入 Notification shim、取回队列并在应用文档重放 |
-| client 半 | `src/client/clipboard-relay.ts` | 远端剪贴板回退：向 guest 注入 writeText 回退，异步写被拒时走 `execCommand('copy')` |
+| client 半 | `src/client/clipboard-relay.ts` | 远端剪贴板回退：向 guest 注入 writeText 回退，异步写被拒或页面没有 Clipboard API 时走 `execCommand('copy')`；两条视图路径共用同一份脚本 |
 | client 半 | `src/client/image-menu.ts` | 远端图片右键菜单：guest 取图脚本、data URL 写剪贴板、应用文档自绘菜单与生命周期 |
 | client 半 | `src/client/styles.ts` | 自有的 `<style>`（`--dsw-*` token、`no-drag`、`z-index: 1100`/`900`） |
 
@@ -255,12 +255,14 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   正文 ≤ 4 KiB，单条 JSON ≤ 8 KiB）后经 `dsh-tabs:notify` 送给渲染页；渲染页复用
   `playRemoteNotification`，用应用文档自身的 `Notification` 产生真实系统通知，点击聚焦
   应用窗口。视图会话仍拒绝 `notifications`，shim 报出的授权状态是仿真值。
-- **剪贴板**：视图分区只放开 `clipboard-sanitized-write` 与 `clipboard-read`，且请求
+- **剪贴板**：视图分区放开 `clipboard-sanitized-write` 与 `clipboard-read`，且请求
   origin 必须等于该标签的加载 origin；所有其他权限、设备权限与下载照旧拒绝，导航到别的
-  origin 后授权立即失效。因此远端页面的 `navigator.clipboard.writeText/readText`、代码框
-  的复制/粘贴按钮与 `document.execCommand('copy')` 不经过 shim，直接按原代码工作。与
-  `<webview>` 路径相比：写路径一致（该路径靠 `execCommand('copy')` 回退），本路径**多**
-  放开了 `clipboard-read`，这是验收要求读回剪贴板的唯一能力扩展；授权按 origin 收窄则比
+  origin 后授权立即失效。放行只覆盖权限判定：异步写还要求 Chromium 确认发起文档聚焦，
+  `navigator.clipboard` 在不安全上下文里则完全不存在，而账号登录弹窗（「复制登录链接」）
+  这类控件没有自己的回退。因此 `create` 请求同时携带 `CLIPBOARD_SHIM_SOURCE`，主进程在
+  每个 `dom-ready` 注入，给 `writeText` 补 `execCommand('copy')` 回退（没有 Clipboard API
+  时直接安装这唯一的写路径），与 `<webview>` 路径是同一份脚本。本路径**多**放开了
+  `clipboard-read`，这是验收要求读回剪贴板的唯一能力扩展；授权按 origin 收窄则比
   `<webview>` 路径（shim 对 guest 任意文档都生效）更严。
 - **图片右键菜单**：主进程监听视图的 `context-menu`，只转发 `mediaType === 'image'`；
   点击点按主窗口 `getZoomFactor()` 从视图 CSS 像素换算回渲染页 CSS 像素，经
@@ -325,8 +327,9 @@ inspector 驱动、原生菜单截图、`clipboard.readText()` 回读）为准�
   `data`）推进 `window.__dshNotifyRelay` 队列。
 - **剪贴板**：注入 `CLIPBOARD_SHIM_SOURCE`，把 `navigator.clipboard.writeText` 包一层——先试
   原生异步写，被拒时改用 `document.execCommand('copy')`（带用户手势与选区的旧式复制不走会话
-  权限检查）；两种路径都不行才拒绝。harness `writeClipboard` 在 writeText 存在但被拒时不会
-  自己落到 execCommand，这正是回退补齐的缺口。
+  权限检查）；两种路径都不行才拒绝。页面没有 Clipboard API（不安全上下文，或只剩一个被削掉的
+  Clipboard 对象）时直接安装 execCommand 写路径。账号登录弹窗的「复制登录链接」只调用异步
+  API，本身没有回退。
 - 视图层在 guest 存活期间按 1 s `executeJavaScript` 读取并清空通知队列（`<webview>` 在这条
   Electron 线上不暴露 `contentWindow`/`postMessage`，且 guest 被外壳剥掉全部
   `webPreferences`、无法挂 preload，求值取回是唯一稳定通道）；应用文档用自身的 `Notification`
@@ -406,13 +409,14 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 - 租约通道与 `webviewTag` 是上游内部实现，没有对外契约；desktop 升级可能改变行为。
 - `window.dshDesktop.tabViews` 存在时，远端与 `url` 标签全部走主进程视图，不再申请租约；
   两类视图的中继与输入路由都可用（见「native 视图的转接与输入路由」），实现载体不同：
-  `<webview>` 路径靠页面层 shim 与元素事件，native 路径靠主进程 IPC 与视图会话权限。
+  `<webview>` 路径靠页面层 shim 与元素事件，native 路径靠主进程 IPC、视图会话权限与
+  主进程注入的同一份页面层 shim（通知、剪贴板）。
 - native 路径的剪贴板读权限比 `<webview>` 路径宽：视图加载 origin 上的页面可以用
   `navigator.clipboard.readText()` 读系统剪贴板（`<webview>` 路径只能写）。授权按 origin
   收窄，页面导航到其他 origin 后失效；这是验收要求读回剪贴板的唯一能力扩展。
-- native 路径的通知 shim 与 `<webview>` 路径一样最早在 `dom-ready` 生效：页面在首个文档的
-  早期脚本里就构造通知、或缓存了 `Notification` 引用时仍会走旧分支。shim 报出的 `granted`
-  是仿真授权状态，没有经过真实权限询问。
+- 两条路径的通知与剪贴板 shim 都最早在 `dom-ready` 生效：页面在首个文档的早期脚本里就构造
+  通知、或缓存了 `Notification` / `navigator.clipboard.writeText` 引用时仍会走旧分支。
+  通知 shim 报出的 `granted` 是仿真授权状态，没有经过真实权限询问。
 - native 路径的快捷键转发以主框架上下文分发：命中应用级快捷键时执行的是应用文档里的命令，
   命令看到的 `target` 是应用文档当前焦点，不是远端页内的元素；固定键（如 `Esc`）不在
   `attachInput` 的绑定集合里，仍由远端页面处理。远端页面自己注册的页内快捷键（如
@@ -452,7 +456,7 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 - `<webview>` 路径的远端 guest 不带 `data-sidebar-browser-frame` 标记，因此桌面外壳按
   DOM 元素校验的快捷键转发不会作用到它（普通键盘输入仍由焦点决定）；native 视图改由
   主进程 `before-input-event` 复用同一套绑定转发，见「native 视图的转接与输入路由」。
-- `<webview>` 路径的通知/剪贴板转接是页面层改写：shim 最早在 `dom-ready` 生效，早期就读走
+- 两条视图路径的通知/剪贴板转接都是页面层改写：shim 最早在 `dom-ready` 生效，早期就读走
   并缓存 `Notification.permission`、或把 `navigator.clipboard.writeText` 引用固化到模块
   闭包里的页面仍会走旧分支；通知 shim 报出的 `granted` 是伪造的授权状态，没有经过真实权限
   询问。远端页面结构或调用方式改变时需要同步 shim。

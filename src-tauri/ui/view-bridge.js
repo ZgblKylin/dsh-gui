@@ -24,17 +24,17 @@
   if (window !== window.top) return;
 
   /* ── Clipboard write fallback ────────────────────────────────
-     The harness copy controls (code blocks, message copy, JSON tree, …) route
-     through ui-primitives' writeClipboard, which calls
-     `navigator.clipboard.writeText()` and treats a rejection as a failed copy
-     (no execCommand fallback on that path). In an embedded WebView2 child
-     webview the async write can reject even on a real click — the controller's
-     keyboard focus is not reliably transferred, and the async API requires a
-     focused document — while `document.execCommand('copy')`, which only needs
-     the click's user activation and a selection, still succeeds. Wrap
-     writeText so a rejected async write falls back to execCommand before the
-     control reports failure. Read is left untouched (the Rust side already
-     answers the clipboard-read permission). */
+     Harness copy controls call `navigator.clipboard.writeText()` and some of
+     them (the account sign-in dialog copies its authorize link this way) treat
+     a rejection as a failed copy without trying anything else. In an embedded
+     WebView2 child webview the async write can reject even on a real click —
+     the controller's keyboard focus is not reliably transferred, and the async
+     API requires a focused document — while `document.execCommand('copy')`,
+     which only needs the click's user activation and a selection, still
+     succeeds. Wrap writeText so a rejected async write falls back to
+     execCommand before the control reports failure, and install that fallback
+     directly when the page has no Clipboard API at all. Read is left untouched
+     (the Rust side already answers the clipboard-read permission). */
   const clipShims = typeof WeakSet === "function" ? new WeakSet() : null;
   function copyViaExecCommand(text) {
     const ta = document.createElement("textarea");
@@ -57,22 +57,35 @@
   function installClipboardWriteFallback() {
     try {
       const cb = window.navigator && window.navigator.clipboard;
-      if (!cb || typeof cb.writeText !== "function") return;
-      if (clipShims && clipShims.has(cb)) return; // already wrapped
-      const writeText = cb.writeText;
-      const shim = async (text) => {
-        try {
-          await writeText.call(cb, text);
-          return;
-        } catch {
-          // async path rejected → fall back below
-        }
-        if (!copyViaExecCommand(text)) {
-          throw new DOMException("clipboard write failed", "NotAllowedError");
-        }
+      if (cb && typeof cb.writeText === "function") {
+        if (clipShims && clipShims.has(cb)) return; // already wrapped
+        const writeText = cb.writeText;
+        const shim = async (text) => {
+          try {
+            await writeText.call(cb, text);
+            return;
+          } catch {
+            // async path rejected → fall back below
+          }
+          if (!copyViaExecCommand(text)) {
+            throw new DOMException("clipboard write failed", "NotAllowedError");
+          }
+        };
+        cb.writeText = shim;
+        if (clipShims) clipShims.add(cb);
+        return;
+      }
+      const execWrite = (text) => {
+        if (copyViaExecCommand(text)) return Promise.resolve();
+        return Promise.reject(new DOMException("clipboard write failed", "NotAllowedError"));
       };
-      cb.writeText = shim;
-      if (clipShims) clipShims.add(cb);
+      if (cb) cb.writeText = execWrite;
+      else {
+        Object.defineProperty(window.navigator, "clipboard", {
+          configurable: true,
+          value: { writeText: execWrite },
+        });
+      }
     } catch {
       // The shim is a safety net; never break the page when it cannot install.
     }

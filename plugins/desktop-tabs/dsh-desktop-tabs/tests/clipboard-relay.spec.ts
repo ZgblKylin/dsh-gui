@@ -5,9 +5,10 @@
  * Runs under plain Node (v24 type stripping) as one in-process script — no test
  * runner and no child processes, so it stays inside sandboxed environments. The
  * shim (`CLIPBOARD_SHIM_SOURCE`) is evaluated against a fake guest `window` whose
- * async Clipboard API rejects (the deny-all guest session), and its execCommand
- * fallback path is exercised against a fake `document`. Any failed assertion is
- * counted and the process exits non-zero.
+ * async Clipboard API rejects (the deny-all guest session) and against guests with
+ * no Clipboard API at all, and its execCommand fallback path is exercised against
+ * a fake `document`. Any failed assertion is counted and the process exits
+ * non-zero.
  *
  * Run: `node tests/clipboard-relay.spec.ts`
  */
@@ -23,9 +24,12 @@ function check(condition: unknown, label: string): void {
 
 /**
  * @param nativeRejects - whether the guest's async write rejects (denied session).
+ * @param clipboard - which Clipboard surface the fake navigator publishes:
+ *   `async` (writing API that may reject), `write-missing` (a Clipboard object
+ *   without the write method), or `absent` (no Clipboard API at all).
  * @returns a fake `window`/`document` pair plus the execCommand spy record.
  */
-function fakeGuest(nativeRejects: boolean): {
+function fakeGuest(nativeRejects: boolean, clipboard: 'async' | 'write-missing' | 'absent' = 'async'): {
   win: Record<string, unknown>
   doc: Record<string, unknown>
   execCalls: string[]
@@ -51,13 +55,15 @@ function fakeGuest(nativeRejects: boolean): {
       return true
     },
   }
-  const win: Record<string, unknown> = {
-    navigator: {
-      clipboard: {
-        writeText: (text: string): Promise<void> => nativeRejects ? Promise.reject(new Error('denied')) : Promise.resolve(),
-      },
-    },
+  const navigator: Record<string, unknown> = {}
+  if (clipboard === 'async') {
+    navigator.clipboard = {
+      writeText: (text: string): Promise<void> => nativeRejects ? Promise.reject(new Error('denied')) : Promise.resolve(),
+    }
+  } else if (clipboard === 'write-missing') {
+    navigator.clipboard = {}
   }
+  const win: Record<string, unknown> = { navigator }
   // The shim reads the Document interface through its free `document` binding.
   return { win, doc, execCalls }
 }
@@ -105,6 +111,23 @@ function runShim(win: Record<string, unknown>, doc: Record<string, unknown>): vo
     const writeText = (win.navigator as { clipboard: { writeText(t: string): Promise<void> } }).clipboard.writeText
     await writeText('again')
     check(execCalls.length === 1, 're-injection does not double-wrap the write surface')
+  }
+  // 4. A guest without a Clipboard API gets a writeText that uses execCommand.
+  {
+    const { win, doc, execCalls } = fakeGuest(true, 'absent')
+    runShim(win, doc)
+    const nav = win.navigator as { clipboard?: { writeText(t: string): Promise<void> } }
+    check(nav.clipboard !== undefined, 'a missing Clipboard API is installed by the shim')
+    await nav.clipboard?.writeText('no clipboard api')
+    check(execCalls.length === 1 && execCalls[0] === 'no clipboard api', 'the installed writeText copies through execCommand')
+  }
+  // 5. A Clipboard object without a write method is completed with the same fallback.
+  {
+    const { win, doc, execCalls } = fakeGuest(true, 'write-missing')
+    runShim(win, doc)
+    const writeText = (win.navigator as { clipboard: { writeText(t: string): Promise<void> } }).clipboard.writeText
+    await writeText('write missing')
+    check(execCalls.length === 1 && execCalls[0] === 'write missing', 'a Clipboard without writeText gets the execCommand write')
   }
 })()
 

@@ -20,9 +20,11 @@
  * main-process view module's IPC channels: the notification shim runs inside the
  * view and its payloads arrive over `dsh-tabs:notify`, image context menus arrive
  * over `dsh-tabs:context-menu` and are drawn by the same application-document
- * menu (`./image-menu.ts`), and the clipboard works through the origin-scoped
- * permissions the view session grants. Desktop shortcut input is attached by the
- * shell's `keyboard` module to each view's `webContents` (see `main.mjs`).
+ * menu (`./image-menu.ts`), and the clipboard write fallback (`./clipboard-relay.ts`)
+ * is injected by the main process into every ready document alongside the
+ * origin-scoped permissions the view session grants. Desktop shortcut input is
+ * attached by the shell's `keyboard` module to each view's `webContents` (see
+ * `main.mjs`).
  *
  * A native child view is composited above the application document, so the
  * application-document image menu would stay behind it. The layer detaches the
@@ -38,6 +40,7 @@ import type {
   TabViewContextMenuEvent,
   TabViewNotifyEvent,
 } from './bridge.ts'
+import { CLIPBOARD_SHIM_SOURCE } from './clipboard-relay.ts'
 import { copyImageToClipboard, createImageContextMenu, readGuestImage } from './image-menu.ts'
 import { NOTIFY_SHIM_SOURCE, playRemoteNotification } from './notify-relay.ts'
 import {
@@ -379,7 +382,12 @@ export function createNativeRemoteView(bridge: DesktopTabViewsBridge): RemoteVie
       destroyView(surface)
       setStatus(surface, `正在连接 ${target.title}…`)
       setLog(surface, [])
-      void bridge.create({ tabId: id, url: target.url, notifyShim: NOTIFY_SHIM_SOURCE })
+      void bridge.create({
+        tabId: id,
+        url: target.url,
+        notifyShim: NOTIFY_SHIM_SOURCE,
+        clipboardShim: CLIPBOARD_SHIM_SOURCE,
+      })
         .then((result) => {
           if (disposed || generation !== surface.generation) {
             if (result.ok) void bridge.destroy(id).catch(() => { /* a superseded view is already gone */ })

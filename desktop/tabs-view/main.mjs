@@ -18,10 +18,13 @@
  *   和 `window.__dshNotifyTransport` 一起注入视图；shim 经 `console.log` 打出本模块约定
  *   的标记，本模块解析后经 `dsh-tabs:notify` 交给渲染页用应用自身的 `Notification` 重放。
  *   页面权限仍拒绝 `notifications`，shim 报出的授权状态是仿真值（与 `<webview>` 路径同源）。
- * - 剪贴板：本模块在每个标签分区上只放开 `clipboard-read` 与 `clipboard-sanitized-write`
+ * - 剪贴板：本模块在每个标签分区上放开 `clipboard-read` 与 `clipboard-sanitized-write`
  *   两个权限，且仅当请求方 origin 等于该视图的加载 origin；其余权限、设备权限与下载照旧
- *   拒绝。放进视图页面的其他 origin 拿不到剪贴板。这比 `<webview>` 路径多出读权限（验收
- *   要求 `readText`），写权限与 `execCommand('copy')` 路径一致。
+ *   拒绝。放进视图页面的其他 origin 拿不到剪贴板。放行不等于写一定成功：异步写还要
+ *   Chromium 确认文档聚焦，部分控件（账号登录弹窗）自身没有回退。因此渲染页在 `create`
+ *   里同时带上 `CLIPBOARD_SHIM_SOURCE`，本模块在每个 `dom-ready` 注入，给
+ *   `navigator.clipboard.writeText` 补上 `document.execCommand('copy')` 回退（与
+ *   `<webview>` 路径同一份脚本）。写权限的真实放行仍以分区会话为准。
  * - 图片右键菜单：本模块监听视图的 `context-menu`，只转发 `mediaType === 'image'` 的事件；
  *   点击点按主窗口缩放系数换算回渲染页 CSS 像素，渲染页用 `dsh-tabs:execute` 在视图里执行
  *   既有的取图脚本并由应用文档写剪贴板。
@@ -919,6 +922,10 @@ async function createView(host, request) {
     && request.notifyShim.length > 0 && request.notifyShim.length <= MAX_RELAY_SCRIPT_LENGTH
     ? request.notifyShim
     : ''
+  const clipboardShim = typeof request?.clipboardShim === 'string'
+    && request.clipboardShim.length > 0 && request.clipboardShim.length <= MAX_RELAY_SCRIPT_LENGTH
+    ? request.clipboardShim
+    : ''
 
   destroyView(host, tabId)
 
@@ -949,6 +956,7 @@ async function createView(host, request) {
     fallbackRevealDone: false,
     revealTimer: undefined,
     notifyShim,
+    clipboardShim,
     detachInput: undefined,
   }
   host.views.set(tabId, entry)
@@ -979,14 +987,23 @@ async function createView(host, request) {
     }
   }
 
-  // 通知：shim 在每个就绪文档里重新安装；传输钩子把通知写进 console 流，
-  // 由下面的 console-message 监听解析后转给渲染页。
+  // 页面层 relay 在各就绪文档里重新安装：通知 shim（传输钩子把通知写进 console 流，
+  // 由下面的 console-message 监听解析后转给渲染页）与剪贴板写回退（异步写被拒或页面
+  // 没有 Clipboard API 时回落 `execCommand('copy')`，见 clipboard-relay.ts）。
   contents.on('dom-ready', () => {
-    if (contents.isDestroyed() || entry.notifyShim === '') return
-    void contents.executeJavaScript(`${notifyTransportSource()}\n;${entry.notifyShim}`, false)
-      .catch((error) => {
-        note({ event: 'notify-shim-failed', tabId, error: message(error) })
-      })
+    if (contents.isDestroyed()) return
+    if (entry.notifyShim !== '') {
+      void contents.executeJavaScript(`${notifyTransportSource()}\n;${entry.notifyShim}`, false)
+        .catch((error) => {
+          note({ event: 'notify-shim-failed', tabId, error: message(error) })
+        })
+    }
+    if (entry.clipboardShim !== '') {
+      void contents.executeJavaScript(entry.clipboardShim, false)
+        .catch((error) => {
+          note({ event: 'clipboard-shim-failed', tabId, error: message(error) })
+        })
+    }
   })
   contents.on('console-message', (details) => {
     const payload = parseNotifyMessage(details?.message)

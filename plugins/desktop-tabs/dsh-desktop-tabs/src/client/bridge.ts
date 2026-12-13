@@ -102,10 +102,15 @@ export interface TabViewContextMenuEvent {
 export interface DesktopTabViewsBridge {
   /**
    * Create a persistent view for one tab and load its address.
-   * @param request - tab id, absolute http/https URL, and the notification shim to
-   *   inject into the view at every ready document.
+   * @param request - tab id, absolute http/https URL, and the notification and
+   *   clipboard shims to inject into the view at every ready document.
    */
-  create(request: { readonly tabId: string; readonly url: string; readonly notifyShim?: string }): Promise<TabViewCreateResult>
+  create(request: {
+    readonly tabId: string
+    readonly url: string
+    readonly notifyShim?: string
+    readonly clipboardShim?: string
+  }): Promise<TabViewCreateResult>
   /**
    * Move a tab's view; bounds are page CSS pixels, converted by the shell.
    * @param request - tab id and its surface rectangle.

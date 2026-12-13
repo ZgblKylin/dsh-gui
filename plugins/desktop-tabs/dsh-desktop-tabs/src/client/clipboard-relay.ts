@@ -1,37 +1,39 @@
 /**
- * Remote-guest clipboard write fallback.
+ * Remote-page clipboard write fallback shared by both remote view layers.
  *
- * The desktop shell's guest sessions deny every permission, so a remote session's
- * `navigator.clipboard.writeText()` is rejected (`clipboard-sanitized-write` is
- * checked against the deny-all session handler in
- * `deepseek-harness/apps/desktop/src/browser-guests.ts`). The harness copy controls
- * route through ui-primitives' writeClipboard, which treats a rejection as a failed
- * copy and only falls back to `document.execCommand('copy')` when the async API is
- * absent — the common denial therefore never reaches that fallback.
+ * The leased `<webview>` guest session denies every permission, so a remote
+ * session's `navigator.clipboard.writeText()` is rejected there
+ * (`clipboard-sanitized-write` is checked against the deny-all session handler in
+ * `deepseek-harness/apps/desktop/src/browser-guests.ts`). The native tab view
+ * grants that permission for its loaded origin, but Chromium also rejects the
+ * async write when it cannot confirm the document is focused, and a page outside
+ * a secure context has no Clipboard API at all. Controls that only call the async
+ * API — the account sign-in dialog copies its authorize link that way — report a
+ * failed copy in each case.
  *
  * The plugin cannot reach the guest's session (a main-process concept), so — like
  * the notification relay (notify-relay.ts) — it patches at the page level: a shim
- * injected into the guest wraps `navigator.clipboard.writeText` so a denied async
- * write falls back to `document.execCommand('copy')` (a user-gesture selection copy
- * that the session permission handler does not gate). The promise contract is kept:
- * it resolves when either path succeeds and rejects when both fail.
+ * injected into the page gives `navigator.clipboard.writeText` the
+ * `document.execCommand('copy')` fallback (a user-gesture selection copy that the
+ * session permission handler does not gate), and installs a write-only Clipboard
+ * object when the page has none. The promise contract is kept: the shim resolves
+ * when either path succeeds and rejects when both fail.
  */
 import type { RemoteWebview } from './webview-host.ts'
 
 /**
  * Script injected into a remote guest at document-ready. Installs a marker
- * (`window.__dshClipboardWriteRelay`) and wraps `navigator.clipboard.writeText`:
- * the native write is attempted first, and a rejection falls back to
- * `document.execCommand('copy')` over a hidden textarea holding the same text.
- * Nothing else on the page is touched, including `readText`. Re-injection on a
- * later navigation is a no-op.
+ * (`window.__dshClipboardWriteRelay`) and makes `navigator.clipboard.writeText`
+ * work: with a native async write it is attempted first and a rejection falls
+ * back to `document.execCommand('copy')` over a hidden textarea holding the same
+ * text; without one (insecure context or a stripped Clipboard object) the
+ * execCommand path is installed directly. Nothing else on the page is touched,
+ * including `readText`. Re-injection on a later navigation is a no-op.
  */
 export const CLIPBOARD_SHIM_SOURCE = `(function initClipboardWriteRelay() {
   if (window.__dshClipboardWriteRelay) return;
   var nav = window.navigator;
-  if (!nav || !nav.clipboard) return;
-  var nativeWriteText = typeof nav.clipboard.writeText === 'function' ? nav.clipboard.writeText.bind(nav.clipboard) : null;
-  if (!nativeWriteText) return;
+  if (!nav) return;
   window.__dshClipboardWriteRelay = true;
 
   function copyViaExec(text) {
@@ -47,6 +49,24 @@ export const CLIPBOARD_SHIM_SOURCE = `(function initClipboardWriteRelay() {
     try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
     ta.remove();
     return ok;
+  }
+
+  function execWrite(text) {
+    return new Promise(function (resolve, reject) {
+      if (copyViaExec(text)) resolve();
+      else reject(new Error('clipboard write failed'));
+    });
+  }
+
+  var nativeWriteText = nav.clipboard && typeof nav.clipboard.writeText === 'function'
+    ? nav.clipboard.writeText.bind(nav.clipboard)
+    : null;
+  if (nativeWriteText === null) {
+    try {
+      if (nav.clipboard) nav.clipboard.writeText = execWrite;
+      else Object.defineProperty(nav, 'clipboard', { configurable: true, value: { writeText: execWrite } });
+    } catch (e) {}
+    return;
   }
 
   var shim = function (text) {

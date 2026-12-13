@@ -44,7 +44,7 @@ WebView2 权限事件只有读剪贴板一个枚举值；写路径不触发权�
 
 harness 的复制控件（代码块、消息复制、JSON 树等）经 `ui-primitives` 的 `writeClipboard` 调用 `navigator.clipboard.writeText()`，并把拒绝视为复制失败（该路径没有 `execCommand` 回退）。在嵌入式 WebView2 子 webview 中，异步写可能在真实点击下仍被拒——控制器键盘焦点并非总被转移，而异步 API 要求聚焦文档——此时 `document.execCommand('copy')` 只需要点击的用户激活与一处选区，仍然会成功。
 
-`view-bridge.js` 在顶层框架注入写回退：把 `navigator.clipboard.writeText` 包一层，异步写被拒绝时改用 `execCommand('copy')` 复制同一文本，两者都失败才抛错。读操作保持原样，读权限由第二节的授权处理器放行。
+`view-bridge.js` 在顶层框架注入写回退：把 `navigator.clipboard.writeText` 包一层，异步写被拒绝时改用 `execCommand('copy')` 复制同一文本，两者都失败才抛错；页面没有 Clipboard API（不安全上下文，或对象缺少 `writeText`）时直接安装只走 `execCommand` 的写路径。这一点对只调用异步 API 的控件同样必要：账号登录弹窗的「复制登录链接」没有自己的回退。读操作保持原样，读权限由第二节的授权处理器放行。
 
 ## 四、验证要点
 

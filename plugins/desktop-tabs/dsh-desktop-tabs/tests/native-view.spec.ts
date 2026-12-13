@@ -15,6 +15,7 @@
  * Run: `node tests/native-view.spec.ts`
  */
 import { createNativeRemoteView } from '../src/client/native-view.ts'
+import { CLIPBOARD_SHIM_SOURCE } from '../src/client/clipboard-relay.ts'
 import { NOTIFY_SHIM_SOURCE } from '../src/client/notify-relay.ts'
 import { createOverlayGate } from '../src/client/overlay-gate.ts'
 import type { DesktopTabViewsBridge } from '../src/client/bridge.ts'
@@ -185,7 +186,7 @@ function installFakeDom(): FakeDom {
 
 /** The fake bridge surface `DesktopTabViewsBridge`. */
 interface FakeBridge {
-  created: { tabId: string; url: string; notifyShim?: string }[]
+  created: { tabId: string; url: string; notifyShim?: string; clipboardShim?: string }[]
   shown: string[]
   hidden: string[]
   destroyed: string[]
@@ -217,7 +218,7 @@ function fakeBridge(image: string | null): FakeBridge {
     bridge: {},
   }
   const bridge = {
-    create: async (request: { tabId: string; url: string; notifyShim?: string }) => {
+    create: async (request: { tabId: string; url: string; notifyShim?: string; clipboardShim?: string }) => {
       fake.created.push(request)
       return { ok: true }
     },
@@ -350,6 +351,7 @@ await tick()
 check(fake.created.length === 1, 'create called once')
 check(fake.created[0]?.tabId === 't', 'create carries the tab id')
 check(fake.created[0]?.notifyShim === NOTIFY_SHIM_SOURCE, 'create carries the notification shim')
+check(fake.created[0]?.clipboardShim === CLIPBOARD_SHIM_SOURCE, 'create carries the clipboard write fallback')
 check(surfaceOf(view, 't') !== undefined, 'the tab surface exists')
 check(fake.shown.includes('t'), 'the active view was attached')
 check(fake.focused.length === 0, 'no focus hand-back yet')

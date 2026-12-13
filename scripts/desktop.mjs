@@ -252,7 +252,7 @@ const SOURCE_PATCHES = [
           '}',
           'interface TabViewContextMenuParams { x: number; y: number; mediaType?: string; srcURL?: string }',
           'interface TabViewsBridge {',
-          '  create(request: { tabId: string; url: string; notifyShim?: string }): Promise<{ ok: boolean; error?: string }>',
+          '  create(request: { tabId: string; url: string; notifyShim?: string; clipboardShim?: string }): Promise<{ ok: boolean; error?: string }>',
           '  setBounds(request: { tabId: string; bounds: { x: number; y: number; width: number; height: number } }): Promise<void>',
           '  show(tabId: string): Promise<void>',
           '  hide(tabId: string): Promise<void>',
