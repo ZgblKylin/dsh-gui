@@ -58,7 +58,7 @@ insert（手写会双挂载，报 `duplicate loader entry id`）。
   `@deepseek-ai/dsh`、`dsh-llm`、`dsh-client-connection`、
   `dsh-client-ui-conversation`、`dsh-client-ui-renderer`、`dsh-client-ui-slots`
   六条均为 `^0.2.0-rc.2`（等价 `>=0.2.0-rc.2 <0.3.0-0`），上界不接纳本仓库 pin 的
-  `dsh-v0.3.0-alpha.1`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
+  `dsh-v0.3.0-rc.1`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
   （`compatibility.json` 记录该例外，随下一个 harness 版本失效），安装期预检与启动期
   挂载都通过。`/dsh-pause` 路由的信任围栏依赖已被移除的
   `connection.requestRejection`，由本仓库 in-tree 的 `connection-compat` 按

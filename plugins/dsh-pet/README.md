@@ -18,9 +18,9 @@ plugins/dsh-pet/
 
 ## 兼容性状态
 
-`dsh-pet` 在本仓库 pin 的 harness（dsh `0.3.0-alpha.1`）下**以精确版本例外安装并运行**：
+`dsh-pet` 在本仓库 pin 的 harness（dsh `0.3.0-rc.1`）下**以精确版本例外安装并运行**：
 
-- 9 条 `@deepseek-ai/dsh*` peer 均为 `^0.2.0-rc.1`，上界 `<0.3.0-0` 不接纳 `0.3.0-alpha.1`；`install.mjs` 因此传 `exempt` 按精确版本接受风险（profile 的 `compatibility.json` 记录该例外，随下一个 harness 版本失效），安装期的准入预检与启动期的 bundle 层挂载都通过；包内 `dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；
+- 9 条 `@deepseek-ai/dsh*` peer 均为 `^0.2.0-rc.1`，上界 `<0.3.0-0` 不接纳 `0.3.0-rc.1`；`install.mjs` 因此传 `exempt` 按精确版本接受风险（profile 的 `compatibility.json` 记录该例外，随下一个 harness 版本失效），安装期的准入预检与启动期的 bundle 层挂载都通过；包内 `dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；
 - host 半 `inject: ['webServer', 'agentDefaultModel', 'credentials', 'llm', 'commands', 'connection']`：`agentDefaultModel` 服务由 base bundle 的 `@deepseek-ai/dsh-agent-default-model` 提供，`connection` 供桌面模式的「打开 AI 设置」取已鉴权站点 URL，其余服务随 base 与 web-app bundle 挂载，host 半可正常激活；
 - 浏览器半在 `src/client/app.ts` 声明本地 inject
   `['slots', 'locale', 'connection', 'remote', 'remote.commands', 'commandUi']`：
