@@ -364,7 +364,7 @@ const SOURCE_PATCHES = [
     ],
   },
   {
-    file: 'packages/experimental/app-cast/native/build.mjs',
+    file: 'packages/computer-use/app-cast/native/build.mjs',
     replacements: [
       {
         before: "    '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/utf-8', '/D_WIN32_WINNT=0x0A00',",
@@ -880,9 +880,39 @@ function prefetchPrimaryRuntime() {
  * export fails the host build. The repository's own cleaner derives the live
  * outputs from the project-reference graph, removes those residue directories,
  * and refuses to delete a directory whose content goes beyond known residue.
+ *
+ * The revision that moved the Computer Use packages from `packages/experimental/`
+ * to `packages/computer-use/` leaves their old directories without a manifest.
+ * Generated native output (`native/bin`, `native/.build`, `native/cua-helper.json`)
+ * is unknown to the cleaner, which then refuses to delete anything; those build
+ * artifacts are removed from the retired directories first so `pnpm run clean`
+ * can retire the remaining `lib` / `node_modules` of the manifest-less package
+ * directories as usual. Only directories without a `package.json` are touched.
  */
+function retireMovedCuaNativeOutputs() {
+  const names = ['app-cast', 'cua-animations', 'cua-macos', 'cua-windows']
+  let removed = 0
+  for (const name of names) {
+    const dir = join(SOURCE, 'packages', 'experimental', name)
+    if (!existsSync(dir) || existsSync(join(dir, 'package.json'))) continue
+    for (const artifact of ['native/bin', 'native/.build', 'native/cua-helper.json']) {
+      const path = join(dir, artifact)
+      if (!existsSync(path)) continue
+      removeTree(path)
+      removed += 1
+    }
+    const native = join(dir, 'native')
+    if (existsSync(native) && readdirSync(native).length === 0) {
+      removeTree(native)
+      removed += 1
+    }
+  }
+  if (removed > 0) console.log(`  cleaned ${removed} stale native artifact path(s) of moved CUA packages`)
+}
+
 function cleanSource() {
   step('Clean the desktop source build outputs', () => {
+    retireMovedCuaNativeOutputs()
     // The same non-interactive environment as buildOfficial below.
     pnpm(['run', 'clean'], { cwd: SOURCE, env: { CI: 'true', pnpm_config_verify_deps_before_run: 'warn' } })
   })

@@ -23,7 +23,7 @@ Tauri 外壳（`dsh-gui.exe`）与 desktop 是两个并列的产品：外壳用�
 9. 编译 shim，产出 `<runtime-root>\dsh-gui-desktop.exe`；随后编译并落位快捷助手原生助手 `<runtime-root>\dsh-quick-assistant.exe`（`src-tauri` crate 的第二个 bin），`plugins/quick-assistant` 的 host 半用它提供全局快捷键与浮层窗口。
 10. 先用该 CLI 与本次构建出的兼容性判定列出 desktop profile 中当前 dsh 版本拒绝的直接依赖，只记告警、不删除这些包（启动时由运行时禁用并报告对应行；更新插件或授予精确版本例外即可恢复），再把 `plugins/<id>/install.mjs` 逐个安装到 desktop profile，目标目录是 `<runtime-root>\.dsh\profiles\desktop`；其中 `plugins/auto-update/install.mjs` 是 desktop-only 插件，非 desktop profile 只打印 skip 并退出 0（见下节）。
 
-第 5 步的 `pnpm run clean` 来自上游 `scripts/clean.ts`：它按项目引用图删除各工程的构建输出，并删除 `packages/*/*` 下没有 `package.json`、只剩 `node_modules`、`lib` 这类已知残留的目录。tsdown 的 `vendor/*` 与 `packages/*/*` 成员只按目录匹配，检出又跨修订复用，因此这类目录仍会被当作工作区构建目标读入；其中的 `lib/types/index.js` 一旦引用当前修订已移除的导出，主机侧构建就以 `MISSING_EXPORT` 失败。目录含已知残留之外的条目时，清理报错中止，不做任何删除。
+第 5 步的 `pnpm run clean` 来自上游 `scripts/clean.ts`：它按项目引用图删除各工程的构建输出，并删除 `packages/*/*` 下没有 `package.json`、只剩 `node_modules`、`lib` 这类已知残留的目录。tsdown 的 `vendor/*` 与 `packages/*/*` 成员只按目录匹配，检出又跨修订复用，因此这类目录仍会被当作工作区构建目标读入；其中的 `lib/types/index.js` 一旦引用当前修订已移除的导出，主机侧构建就以 `MISSING_EXPORT` 失败。目录含已知残留之外的条目时，清理报错中止，不做任何删除。CUA 相关包在 `dsh-v0.3.0-rc.2` 从 `packages/experimental/` 迁到 `packages/computer-use/` 后，旧检出里无 `package.json` 的 `app-cast` / `cua-animations` / `cua-macos` / `cua-windows` 目录还可能留有 `native/bin`、`native/.build` 等原生构建产物（`clean` 不认识的条目），`cleanSource` 在调用 `pnpm run clean` 之前先把这些已退役目录里的这类产物移除，再交给上游清理剩余的 `lib` / `node_modules`。
 
 `npm run build:desktop` 的旗标：
 
