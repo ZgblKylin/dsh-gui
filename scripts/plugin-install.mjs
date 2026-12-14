@@ -341,7 +341,11 @@ function buildPackage(packageDir) {
   console.log(`  pnpm install (repo-local store)`)
   pnpm(['install', '--store-dir', STORE], { cwd: packageDir, env: { CI: 'true' } })
   console.log('  pnpm run build')
-  pnpm(['run', 'build'], { cwd: packageDir })
+  // Keep CI=true aligned with the install step above: pnpm 11 sets
+  // `enableGlobalVirtualStore = false` under CI and records it in the
+  // workspace state, so running `build` without CI makes `verify-deps-before-run`
+  // see a setting change and spawn a redundant nested `pnpm install`.
+  pnpm(['run', 'build'], { cwd: packageDir, env: { CI: 'true' } })
 }
 
 /**
