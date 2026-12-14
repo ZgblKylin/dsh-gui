@@ -73,11 +73,19 @@ export function resolvePnpmShim() {
  * pnpm's JS entry under .toolchain, or null. Calling `node <entry>` directly
  * avoids the platform shims (.cmd needs a shell on Windows, which also trips
  * the DEP0190 args-with-shell warning) and works identically everywhere.
+ *
+ * Prefer `pnpm.mjs` over the Corepack compatibility shim `pnpm.cjs`: pnpm's
+ * internal `runPnpmCli` re-invokes itself through `process.execPath` only when
+ * `basename(process.argv[1]) === 'pnpm.mjs'`, otherwise it falls back to
+ * spawning a bare `pnpm` on PATH.
+ * @param {string} [toolchain] - `.toolchain` prefix directory.
  */
-export function pnpmEntry() {
+export function pnpmEntry(toolchain = TOOLCHAIN) {
   const candidates = [
-    join(TOOLCHAIN, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
-    join(TOOLCHAIN, 'lib', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
+    join(toolchain, 'node_modules', 'pnpm', 'bin', 'pnpm.mjs'),
+    join(toolchain, 'lib', 'node_modules', 'pnpm', 'bin', 'pnpm.mjs'),
+    join(toolchain, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
+    join(toolchain, 'lib', 'node_modules', 'pnpm', 'bin', 'pnpm.cjs'),
   ]
   return candidates.find(existsSync) ?? null
 }
@@ -86,9 +94,38 @@ export function hasPnpm() {
   return pnpmEntry() !== null || resolvePnpmShim() !== null
 }
 
+/**
+ * Directories under a `.toolchain` prefix that hold the pinned `pnpm` shim.
+ * `npm install --global --prefix <dir>` writes shims straight into `<dir>` on
+ * Windows (`pnpm.cmd`) and into `<dir>/bin` on POSIX (`pnpm`).
+ * @param {string} [toolchain] - `.toolchain` prefix directory.
+ * @param {boolean} [isWindows] - whether to use the Windows layout.
+ * @param {string | null} [shim] - resolved pnpm shim path, when known.
+ * @returns {string[]} ordered, deduplicated bin directories to prepend to PATH.
+ */
+export function toolchainBinDirs(
+  toolchain = TOOLCHAIN,
+  isWindows = IS_WINDOWS,
+  shim = toolchain === TOOLCHAIN && isWindows === IS_WINDOWS ? resolvePnpmShim() : null,
+) {
+  const dirs = []
+  const add = (dir) => {
+    if (!dirs.includes(dir)) dirs.push(dir)
+  }
+  if (shim !== null) add(dirname(shim))
+  if (isWindows) {
+    add(toolchain)
+  } else {
+    add(join(toolchain, 'bin'))
+    add(toolchain)
+  }
+  return dirs
+}
+
 /** PATH that resolves `pnpm` (and any nested pnpm it spawns) to the pinned toolchain. */
-export function pinnedPath() {
-  return `${TOOLCHAIN}${delimiter}${process.env.PATH ?? ''}`
+export function pinnedPath(basePath = process.env.PATH ?? '') {
+  const prefix = toolchainBinDirs().join(delimiter)
+  return basePath === '' ? prefix : `${prefix}${delimiter}${basePath}`
 }
 
 /**
