@@ -50,7 +50,7 @@ name `dsh-you-should-know`），因此 `dsh plugin add` 会把它 reconcile 进
 - **准入**：manifest 没有 `engines.dsh`，闸门按 `@deepseek-ai/dsh*` peer 判定：
   `@deepseek-ai/dsh-agent`、`dsh-client-connection`、`dsh-llm`、`dsh-session`、
   `dsh-storage-domain` 五条均为 `>=0.2.0-rc.2 <0.3.0-0`，上界不接纳本仓库 pin 的
-  `dsh-v0.3.0-rc.1`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
+  `dsh-v0.3.0-rc.2`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
   （`compatibility.json` 记录该例外，随下一个 harness 版本失效），安装期预检与启动期
   挂载都通过。
 - **`@deepseek-ai/cordis` peer**：非 dsh 相关 peer，闸门不评估；`^4.0.4 ||

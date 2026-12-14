@@ -197,7 +197,6 @@ Market 是社区开发的开放插件市场，只消费 npm package，**不发�
   - `subsystems/` — 逐个子系统一页的类型与语义参考，附生成的 Cordis API 小节
   - `architecture.md` — profile 与组合包、核心包、轮次流程、能力 seam 与新行为归属位置
   - `capability-seams.md` — 核心服务图与能力 seam 的四类服务角色（core spine / capability seam / bundle composition point / standalone）
-  - `event-producer-consumer.md` — 事件生产方与消费方矩阵
   - `tool-execution-pipeline.md` — 工具执行流水线
   - `packages-readme.md` — `packages/` 的分组、命名与依赖规则
   - `dsh-doc/` — 官方文档与插件开发 skill（`SKILL.md` 与 `references/`、`templates/` 模板；插件开发 recipe 在 `references/plugin-development.md`）
