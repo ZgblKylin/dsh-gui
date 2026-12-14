@@ -58,3 +58,7 @@ rc.1..rc.2 共 68 个提交、4112 个文件改动。与本仓库直接相关的
 ## 提交
 
 工作分支 `staging/verify` 上的提交：`chore: adapt dsh-gui to deepseek-harness dsh-v0.3.0-rc.2`（26 个文件），随后以 `docs: record the dsh-v0.3.0-rc.2 upgrade` 记录本文件。
+
+## 合并后的修正
+
+主工程合并 rc.2 后首次执行 `npm run build:desktop` 时，`pnpm run clean` 在 `.desktop/source` 中报 `refusing to remove package directories without package.json; unknown entries remain`（`packages/experimental/{app-cast,cua-animations,cua-windows}/native`）。原因即上文「区间规模与上游要点」中的 CUA 目录迁移：复用的检出里旧包目录只剩 `lib` / `node_modules` 与未跟踪的原生构建产物，后者不在 `clean.ts` 的已知残留集合内。处理：删除 `.desktop/source` 中这些旧目录的 `native` 构建产物（以及主工程子模块里残留的 `packages/experimental/cua-windows/native`），`pnpm run clean` 随即通过并移除了四个退役目录。同时发现 `scripts/desktop.mjs` 的 app-cast 构建期补丁仍指向迁移前的 `packages/experimental/app-cast/native/build.mjs`（锚点在新路径 `packages/computer-use/app-cast/native/build.mjs` 仍唯一命中），已改为新路径，并在 `cleanSource` 里加入退役 CUA 原生产物的自动清理，避免复用旧检出的机器再次被 `clean` 中止。
