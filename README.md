@@ -188,6 +188,9 @@ served by `dsh-desktop-tabs` (below) and share their configuration and remote
   carried along as a steering message. No in-flight call is interrupted and
   the model does not notice the pause; the per-session switch is off by
   default.
+- **`dsh-opencode-go`** — OpenCode Go model provider with its settings page and
+  sidebar console: account pool, quota and usage dashboards, a Go model catalog
+  and a composer quota pill; supports WebSocket and HTTP transports.
 - **`dsh-quick-assistant`** — 快捷助手：a global shortcut (default
   `Ctrl+Alt+Space`) opens a frameless floating panel anywhere in the system with
   four actions — 回答此问题（多轮对话）、文本翻译（双栏对照，源/目标语言可切换，默认自动）、
@@ -591,6 +594,11 @@ notes.
 `plugins/dsh-pause` is npm-only too: its `install.mjs` installs `dsh-pause` at
 its registry `latest` through `installNpmPlugin`, and the package's own
 `dsh.bundle.patch` reconciles it into `dsh.profile.bundles`.
+
+`plugins/dsh-opencode-go` is npm-only as well: its `install.mjs` installs
+`dsh-opencode-go` at its registry `latest` through `installNpmPlugin`, and the
+package's own `dsh.bundle.patch` reconciles it into `dsh.profile.bundles`
+(entry id `opencode-go`).
 
 Restart `dsh-gui` (or the harness) afterwards — plugin-set changes take effect
 on boot. Any other `dsh plugin` / `--patch` workflow also works — nothing
