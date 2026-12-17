@@ -3,7 +3,7 @@
  * Computer Use on Windows: keep the built-in Computer Use plugin enabled for
  * the selected profile.
  *
- * Since `dsh-v0.3.0-rc.2` Computer Use is a built-in plugin. The
+ * Since `dsh-v0.3.0-rc.3` Computer Use is a built-in plugin. The
  * `@deepseek-ai/dsh-web-app` bundle ships a `cua.patch.yml` layer that mounts
  * the `ui-cua` row (`@deepseek-ai/dsh-cua`) and a `cua-runtime` group
  * (`cua-provider-registry` = `@deepseek-ai/dsh-computer-use`, the platform

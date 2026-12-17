@@ -14,7 +14,7 @@
  *
  * 准入：自 0.19.0 起包以 `engines.dsh` 声明
  * `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`：两段分别覆盖 0.2.2 线与
- * 0.2.3 线，上界 `<0.2.4-0` 不接纳本仓库 pin 的 harness `dsh-v0.3.0-rc.2`。
+ * 0.2.3 线，上界 `<0.2.4-0` 不接纳本仓库 pin 的 harness `dsh-v0.3.0-rc.3`。
  * 上游尚无覆盖 0.3 线的发布，因此本 wrapper 传 `exempt` 按精确版本接受风险；
  * 例外按「精确包版本 + 精确运行时版本」生效，下一次 harness 升级自动失效。上游
  * 放宽区间后删掉 `exempt` 即可（见 plugins/README.md 的例外说明）。
@@ -32,7 +32,7 @@ await installNpmPlugin({
   exempt:
     'The current @mars-sea/dsh-commandcode-provider release declares engines.dsh '
     + '>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0, whose <0.2.4-0 upper bound '
-    + 'excludes the pinned dsh-v0.3.0-rc.2 runtime, and upstream has published no '
+    + 'excludes the pinned dsh-v0.3.0-rc.3 runtime, and upstream has published no '
     + 'release covering the 0.3 line; the exact version is accepted as risked until '
     + 'upstream widens the range. The exemption is keyed by exact package version and '
     + 'exact runtime version, so the next harness upgrade invalidates it.',

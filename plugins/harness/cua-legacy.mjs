@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 /**
- * Legacy Computer Use retirement: removes the pre-`dsh-v0.3.0-rc.2` Computer
+ * Legacy Computer Use retirement: removes the pre-`dsh-v0.3.0-rc.3` Computer
  * Use wrapper install from the selected profile on every platform.
  *
  * The retired `computer-use.mjs` wrapper installed two plain npm packages
  * (`@deepseek-ai/dsh-computer-use` and
  * `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`) and mounted
  * them by hand as the `computer-use` / `computer-use-cua-driver-native` insert
- * rows. Since `dsh-v0.3.0-rc.2` Computer Use is a built-in plugin of the
+ * rows. Since `dsh-v0.3.0-rc.3` Computer Use is a built-in plugin of the
  * `@deepseek-ai/dsh-web-app` bundle (`cua.patch.yml`), so those profile
  * artifacts are stale. They are also harmful:
  *
  *  - the old native provider depends on `@deepseek-ai/dsh-mcp-client@0.2.2-alpha.2`,
  *    which pnpm hoists to the profile root and shadows the runtime's
- *    `0.3.0-rc.2` copy; session creation then fails with
+ *    `0.3.0-rc.3` copy; session creation then fails with
  *    `McpClient.McpClientHost is not a constructor`;
  *  - the old mount rows compete for the exclusive `computerUse` service with
  *    the built-in `cua-provider-registry`, so the cua chain does not activate.
