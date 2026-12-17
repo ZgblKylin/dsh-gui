@@ -1,10 +1,11 @@
 # plugins/harness
 
-dsh 工程官方插件组：把 `@deepseek-ai/dsh-*` 官方实验插件统一在一个 wrapper 里管理。installer 平铺；`skills/` 与 `auto-review-model/` 包目录是仅有的子目录。`install.mjs` 是流水线入口，按顺序加载目录里的各插件 installer，`skills/` 存放 WSL 专用 skill 模板、由 `wsl-workarounds.mjs` 安装。本 wrapper 安装 Browser Use（Playwright MCP）、侧栏对话（`/side`，官方实验插件）与 Auto review 模型覆盖（本仓库自研的 in-tree 包）三组插件，并把 Windows 上的内置 Computer Use 开关写进 profile（`ui-cua.enabled: true`）；Computer Use 本体与它的原生 helper 都不由本仓库安装（见下文「Computer Use」）。Agent Teams 已内置在 web-app 组合中，旧的可选 bundle 已退役；Auto review 本体仍是随 dsh 安装提供的官方可选 bundle，由插件页开关直接管理，本 wrapper 不安装它。本 wrapper 不派生任何 preset。
+dsh 工程官方插件组：把 `@deepseek-ai/dsh-*` 官方实验插件统一在一个 wrapper 里管理。installer 平铺；`skills/` 与 `auto-review-model/` 包目录是仅有的子目录。`install.mjs` 是流水线入口，按顺序加载目录里的各插件 installer，`skills/` 存放 WSL 专用 skill 模板、由 `wsl-workarounds.mjs` 安装。本 wrapper 安装 Browser Use（Playwright MCP）、侧栏对话（`/side`，官方实验插件）与 Auto review 模型覆盖（本仓库自研的 in-tree 包）三组插件，并在安装/构建时用 `cua-legacy.mjs` 清理 rc.2 之前旧 Computer Use wrapper 留在 profile 里的两个旧 npm 依赖与两段手工 insert（所有平台），再把 Windows 上的内置 Computer Use 开关写进 profile（`ui-cua.enabled: true`）；Computer Use 本体与它的原生 helper 都不由本仓库安装（见下文「Computer Use」）。Agent Teams 已内置在 web-app 组合中，旧的可选 bundle 已退役；Auto review 本体仍是随 dsh 安装提供的官方可选 bundle，由插件页开关直接管理，本 wrapper 不安装它。本 wrapper 不派生任何 preset。
 
 | 文件 | 插件 | 说明 |
 | --- | --- | --- |
 | `install.mjs` | — | 流水线入口，依次加载所有平铺 installer |
+| `cua-legacy.mjs` | Computer Use 旧安装迁移 | 从 rc.2 之前的 profile 自动清除旧 wrapper 的两段手工 insert 与两个直接依赖（`@deepseek-ai/dsh-computer-use` / `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`），通过 `dsh plugin remove` 让 pnpm 一并清掉被提升的旧包与 lockfile；所有平台执行、幂等 |
 | `browser-use.mjs` | Browser Use (Playwright MCP) | 独占浏览器提供方注册服务 + Playwright MCP 提供方 |
 | `sidechat.mjs` | Side conversations（侧栏对话） | 官方实验插件：`/side` 从当前对话最后一个已完成回合分支出侧栏对话 |
 | `cua-windows.mjs` | Computer Use（Windows） | 把内置 Computer Use 的 `ui-cua` 行设为 `enabled: true`，迁移已退役的 `@deepseek-ai/dsh-cua-bundle` 选择，并移除本仓库早先写入的 `cua-windows` 行 `helperPath` 覆盖（官方 npm 包自 `0.2.3-alpha.4` 起自带 helper）；非 Windows 平台跳过 |
@@ -191,7 +192,7 @@ npm run install:plugins        # 或 npm run build
 | `app-cast` | `@deepseek-ai/dsh-app-cast` | 应用投屏 |
 | `cua-animations` | `@deepseek-ai/dsh-cua-animations` | 操作动画 |
 
-`ctx.computerUse` 是独占注册位：同一 profile 只能有一个提供方。旧版 wrapper 的 `computer-use` / `computer-use-cua-driver-native` 两行曾与 `cua-provider-registry` 抢同一个服务，先注册的一方占位，另一方报 `service "computerUse" has been registered`，整条 cua 链因此不激活，客户端看到 `Service "cuaAccess" is unavailable`。两行已从 wrapper 移除；旧 profile 需删掉这两段 insert（见「卸载」）。
+`ctx.computerUse` 是独占注册位：同一 profile 只能有一个提供方。旧版 wrapper 的 `computer-use` / `computer-use-cua-driver-native` 两行曾与 `cua-provider-registry` 抢同一个服务，先注册的一方占位，另一方报 `service "computerUse" has been registered`，整条 cua 链因此不激活，客户端看到 `Service "cuaAccess" is unavailable`。两行已从 wrapper 移除；旧 profile 残留的这两段 insert 与两个旧直接依赖由 `cua-legacy.mjs` 在安装/构建时自动清理（见「卸载」）。旧依赖本身还必须从 profile 依赖中移除并由 pnpm 重新安装：`0.2.2-alpha.2` 的旧原生 provider 会把 `@deepseek-ai/dsh-mcp-client@0.2.2-alpha.2` 提升到 profile 顶层，盖住运行时的 `0.3.0-rc.2` 副本，导致新建会话报 `McpClient.McpClientHost is not a constructor`。
 
 ### 启用
 
@@ -356,16 +357,21 @@ dsh plugin --profile web remove @deepseek-ai/dsh-experimental-browser-use-playwr
 Computer Use 是内置插件，关闭插件页「内置插件配置 → 自动电脑操作」开关即可（即把 profile
 `cordis.patch.yml` 中 `ui-cua` 的 `enabled` 置为 `false`）；旧的 `@deepseek-ai/dsh-cua-bundle`
 选择在 rc.2 已退役，由运行时迁移或 `cua-windows.mjs` 清理。从旧版 wrapper 升级上来的 profile
-还留着 `computer-use` / `computer-use-cua-driver-native` 两段手工 insert，需要手动删除
-（内置的 `cua-provider-registry` 已经注册同一个 `computerUse` 服务，两行并存会报
-`service "computerUse" has been registered`）。旧 wrapper 装进 profile 的
+可能还留着 `computer-use` / `computer-use-cua-driver-native` 两段手工 insert，以及
 `@deepseek-ai/dsh-computer-use` 与 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`
-两个直接依赖也不再需要，可一并清掉：
+两个直接依赖：`cua-legacy.mjs` 会在下次 `npm run install:plugins` / `npm run build` / desktop
+插件安装时自动删除它们；两行手工 insert 会与内置的 `cua-provider-registry` 抢同一个
+`computerUse` 服务（报 `service "computerUse" has been registered`），旧依赖则会把
+`@deepseek-ai/dsh-mcp-client@0.2.2-alpha.2` 提升到 profile 顶层、导致新建会话报
+`McpClient.McpClientHost is not a constructor`。需要手动处理时仍可执行：
 
 ```powershell
 dsh plugin --profile web remove @deepseek-ai/dsh-computer-use
 dsh plugin --profile web remove @deepseek-ai/dsh-experimental-computer-use-cua-driver-native
 ```
+
+并手动删除 `.dsh/profiles/web/cordis.patch.yml` 里 `id: computer-use` 与
+`id: computer-use-cua-driver-native` 两行。
 
 ## 约束
 
@@ -373,5 +379,5 @@ dsh plugin --profile web remove @deepseek-ai/dsh-experimental-computer-use-cua-d
 - 幂等：重复执行结果一致（npm 安装由 `dsh plugin add` 去重）；profile 已按精确版本
   装好且挂载完整时，`installNpmPlugin` 直接跳过该包的安装，`npm run rebuild` /
   `DSH_PLUGIN_REBUILD=1` 可强制重装。
-- 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与侧栏对话的 npm 包经 `installNpmPlugin` 安装（Computer Use 是 web-app bundle 的内置部分，`cua-windows.mjs` 只打开 `ui-cua` 开关、迁移旧 bundle 选择并清理旧的 helper 覆盖），`auto-review-model` 走 `installPlugin`（in-tree 包、无 build 脚本），每个 installer 也可单独运行。Browser Use 是唯一用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），写入两行 insert（提供方行带 `config`）。`auto-review-model` 与侧栏对话都声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此对 browser-use、cua-windows 与 sidechat 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
+- 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与侧栏对话的 npm 包经 `installNpmPlugin` 安装；`cua-legacy.mjs` 只做旧 Computer Use 安装迁移（按 id + 包名删除两段 insert，并用 `dsh plugin remove` 清除两个旧直接依赖，通过 `removeProfileDependencies` 共用 profile/CLI carrier 选择）；Computer Use 是 web-app bundle 的内置部分，`cua-windows.mjs` 只打开 `ui-cua` 开关、迁移旧 bundle 选择并清理旧的 helper 覆盖；`auto-review-model` 走 `installPlugin`（in-tree 包、无 build 脚本），每个 installer 也可单独运行。Browser Use 是唯一用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），写入两行 insert（提供方行带 `config`）。`auto-review-model` 与侧栏对话都声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此对 cua-legacy、browser-use、cua-windows 与 sidechat 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
 - Browser Use 与侧栏对话的 npm 包都不传 `exempt`：Browser Use 的 `@deepseek-ai/dsh*` peer 被 0.3.0-rc.2 的准入闸门接受，侧栏对话自 `0.2.3-alpha.4` 起声明的四条 `@deepseek-ai/dsh*` peer 随 harness 指向 `0.3.0-rc.2`，同样被闸门接受；例外只用于上游尚未适配当前运行时的包（见 `plugins/README.md`）。`auto-review-model` 是 in-tree 包，没有 peer 声明，不进入准入闸门。

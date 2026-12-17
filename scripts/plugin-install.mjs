@@ -519,6 +519,41 @@ function unmountLegacyEntry(profileDir, mount) {
   return true
 }
 
+/**
+ * Remove obsolete wrapper-owned dependencies from the selected profile through
+ * `dsh plugin ... remove`, so pnpm also prunes their hoisted copies from
+ * `node_modules` and rewrites `pnpm-lock.yaml` (a manifest-only edit would
+ * leave the stale packages resolvable from the profile root).
+ *
+ * Only packages recorded in the profile manifest are passed to pnpm, keeping
+ * the call a no-op on profiles that were already migrated. The profile and CLI
+ * carrier selection matches `installNpmPlugin` / `installPlugin`.
+ * @param {string[]} packageNames - bare npm package names to retire.
+ * @param {{ dshHome?: string }} [options] - harness home override.
+ * @returns {string[]} the manifest-recorded package names that were removed.
+ */
+export function removeProfileDependencies(packageNames, options = {}) {
+  const dshHome = options.dshHome ?? process.env.DSH_HOME ?? WEB_HOME
+  const profileDir = pluginProfileDir(dshHome)
+  const manifestPath = join(profileDir, 'package.json')
+  if (!existsSync(manifestPath)) return []
+  let manifest
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  } catch {
+    return []
+  }
+  const sections = [manifest.dependencies, manifest.devDependencies, manifest.optionalDependencies]
+  const present = packageNames.filter((name) => sections.some(
+    (section) => section !== null && typeof section === 'object' && Object.hasOwn(section, name),
+  ))
+  if (present.length === 0) return []
+  bootstrapPnpm()
+  pinProfileStore(profileDir)
+  runPluginCommand(dshHome, ['plugin', '--profile', profileName, 'remove', ...present])
+  return present
+}
+
 /** Render a single YAML scalar (string, number, boolean, null). */
 function yamlScalar(value) {
   if (value === null || value === undefined) return 'null'

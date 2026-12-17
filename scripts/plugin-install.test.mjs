@@ -16,11 +16,22 @@
  */
 
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import {
   fetchLatestVersion,
@@ -29,6 +40,7 @@ import {
   parseNpmrc,
   reinstallRequested,
   releaseAgeHours,
+  removeLegacyInsertBlocks,
   reportIncompatiblePlugins,
   resolveInstallableSpec,
   resolveLatestSpec,
@@ -480,4 +492,155 @@ test('a failed packument keeps the tag version instead of hiding the update', as
   assert.equal(resolved.rawVersion, '1.4.2')
   assert.equal(resolved.deferred, false)
   assert.equal(resolved.unavailable, true)
+})
+
+test('legacy Computer Use insert rows are removed by id and package name', () => {
+  const patch = [
+    '- insert:',
+    '    - id: browser-use',
+    "      name: '@deepseek-ai/dsh-browser-use'",
+    '- insert:',
+    '    - id: computer-use',
+    "      name: '@deepseek-ai/dsh-computer-use'",
+    '- insert:',
+    '    - id: computer-use-cua-driver-native',
+    "      name: '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'",
+    '- id: web',
+    "  name: '@deepseek-ai/dsh-web'",
+    '',
+  ].join('\n')
+
+  let text = patch
+  let removed = 0
+  for (const mount of [
+    { id: 'computer-use', name: '@deepseek-ai/dsh-computer-use' },
+    { id: 'computer-use-cua-driver-native', name: '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native' },
+  ]) {
+    const result = removeLegacyInsertBlocks(text, mount)
+    text = result.text
+    removed += result.removed
+  }
+  assert.equal(removed, 2)
+  assert.match(text, /id: browser-use/)
+  assert.match(text, /id: web/)
+  assert.doesNotMatch(text, /computer-use/)
+})
+
+/**
+ * Write a fake dsh CLI carrier for the legacy Computer Use migration test:
+ * it records `plugin --profile <p> remove <names...>` calls and removes the
+ * named dependencies from the profile manifest.
+ * @param {string} root - temp root that also holds the carrier files.
+ * @returns {{ command: string, logPath: string }} executable path and call log.
+ */
+function makeFakeCarrier(root) {
+  const carrierDir = join(root, 'carrier')
+  mkdirSync(carrierDir, { recursive: true })
+  const scriptPath = join(carrierDir, 'carrier.mjs')
+  const logPath = join(carrierDir, 'calls.jsonl')
+  writeFileSync(scriptPath, [
+    "import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'",
+    "import { join } from 'node:path'",
+    'const args = process.argv.slice(2)',
+    "appendFileSync(process.env.CARRIER_LOG, JSON.stringify(args) + '\\n')",
+    "if (args[0] === 'plugin' && args.includes('remove')) {",
+    "  const profile = args[args.indexOf('--profile') + 1]",
+    "  const names = args.slice(args.indexOf('remove') + 1).filter((arg) => !arg.startsWith('--'))",
+    "  const manifestPath = join(process.env.DSH_HOME, 'profiles', profile, 'package.json')",
+    "  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))",
+    '  for (const name of names) delete manifest.dependencies[name]',
+    "  writeFileSync(manifestPath, JSON.stringify(manifest, undefined, 2) + '\\n')",
+    '}',
+    '',
+  ].join('\n'))
+  if (process.platform === 'win32') {
+    const cmdPath = join(carrierDir, 'carrier.cmd')
+    writeFileSync(cmdPath, `@echo off\r\n"${process.execPath}" "${scriptPath}" %*\r\n`)
+    return { command: cmdPath, logPath }
+  }
+  const shPath = join(carrierDir, 'carrier.sh')
+  writeFileSync(shPath, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(scriptPath)} "$@"\n`)
+  chmodSync(shPath, 0o755)
+  return { command: shPath, logPath }
+}
+
+test('the legacy Computer Use migration retires old rows and dependencies once', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-gui-cua-legacy-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const runtimeRoot = join(root, 'runtime')
+  const pnpmShim = process.platform === 'win32'
+    ? join(runtimeRoot, '.toolchain', 'node_modules', '.bin', 'pnpm.cmd')
+    : join(runtimeRoot, '.toolchain', 'bin', 'pnpm')
+  mkdirSync(dirname(pnpmShim), { recursive: true })
+  writeFileSync(pnpmShim, '')
+
+  const dshHome = join(root, 'home')
+  const profileDir = join(dshHome, 'profiles', 'web')
+  mkdirSync(profileDir, { recursive: true })
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-web',
+    dependencies: {
+      '@deepseek-ai/dsh-browser-use': '0.3.0-rc.2',
+      '@deepseek-ai/dsh-computer-use': '0.2.2-alpha.2',
+      '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native': '0.2.2-alpha.2',
+    },
+  }, undefined, 2) + '\n')
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+    '- insert:',
+    '    - id: browser-use',
+    "      name: '@deepseek-ai/dsh-browser-use'",
+    '- insert:',
+    '    - id: computer-use',
+    "      name: '@deepseek-ai/dsh-computer-use'",
+    '- insert:',
+    '    - id: computer-use-cua-driver-native',
+    "      name: '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native'",
+    '- id: web',
+    "  name: '@deepseek-ai/dsh-web'",
+    '',
+  ].join('\n'))
+
+  const carrier = makeFakeCarrier(root)
+  const script = fileURLToPath(new URL('../plugins/harness/cua-legacy.mjs', import.meta.url))
+  const env = {
+    ...process.env,
+    DSH_HOME: dshHome,
+    DSH_GUI_RUNTIME_ROOT: runtimeRoot,
+    DSH_PLUGIN_PROFILE: 'web',
+    DSH_PLUGIN_DSH_CLI: carrier.command,
+    DSH_PLUGIN_SKIP: '',
+    DSH_PLUGIN_FORCE_INSTALL: '',
+    CARRIER_LOG: carrier.logPath,
+  }
+
+  const first = spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
+  assert.equal(first.status, 0, first.stderr || first.stdout)
+  assert.match(first.stdout, /removed 2 legacy manual mount row\(s\)/)
+  assert.match(
+    first.stdout,
+    /removed legacy profile dependencies: @deepseek-ai\/dsh-computer-use, @deepseek-ai\/dsh-experimental-computer-use-cua-driver-native/,
+  )
+
+  const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+  assert.deepEqual(Object.keys(manifest.dependencies), ['@deepseek-ai/dsh-browser-use'])
+  const cleanedPatch = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8')
+  assert.match(cleanedPatch, /id: browser-use/)
+  assert.match(cleanedPatch, /id: web/)
+  assert.doesNotMatch(cleanedPatch, /computer-use/)
+
+  const calls = readFileSync(carrier.logPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0], [
+    'plugin', '--profile', 'web', 'remove',
+    '@deepseek-ai/dsh-computer-use',
+    '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native',
+  ])
+
+  // Idempotent: the second run finds nothing to retire and leaves the profile
+  // and carrier call log untouched.
+  const second = spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
+  assert.equal(second.status, 0, second.stderr || second.stdout)
+  assert.match(second.stdout, /no legacy Computer Use wrapper entries remain/)
+  assert.equal(readFileSync(carrier.logPath, 'utf8').trim().split('\n').length, 1)
+  assert.equal(readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8'), cleanedPatch)
 })

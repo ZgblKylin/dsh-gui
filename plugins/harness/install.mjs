@@ -9,6 +9,7 @@
  * install calls, and each also runs standalone.
  */
 
+import './cua-legacy.mjs'
 import './browser-use.mjs'
 import './auto-review-model.mjs'
 import './cua-windows.mjs'

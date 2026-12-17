@@ -18,6 +18,14 @@ switched on by the `ui-cua.enabled` setting in the plugin page; on Windows,
 `@deepseek-ai/dsh-cua-bundle` selection and removes the `cua-windows`
 `helperPath` override this repository wrote while the published provider
 package shipped no native helper.
+`cua-legacy.mjs` retires the pre-`dsh-v0.3.0-rc.2` Computer Use wrapper install
+on every platform: it removes the old `computer-use` /
+`computer-use-cua-driver-native` insert rows and the two old direct
+dependencies (`@deepseek-ai/dsh-computer-use`,
+`@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`) through
+`dsh plugin remove`, so pnpm prunes the hoisted `0.2.2-alpha.2` packages that
+would otherwise shadow the runtime's `dsh-mcp-client` and break session
+creation.
 `auto-review-model.mjs` installs the in-tree package
 `harness/auto-review-model/`, a model-override layer of this repository (not an
 official npm package) that redirects Auto review reviewer requests to a
@@ -33,7 +41,8 @@ plugins/
 │  ├─ install.mjs        # entry: loads each plugins/harness/*.mjs installer in order
 │  ├─ browser-use.mjs    # Browser Use: exclus. service + Playwright MCP provider
 │  ├─ sidechat.mjs      # Side conversations: /side forks into the right Sidebar
-│  ├─ cua-windows.mjs    # Computer Use (Windows): enable the cua bundle, retire the old helperPath
+│  ├─ cua-legacy.mjs    # retire pre-rc.2 Computer Use wrapper packages and insert rows
+│  ├─ cua-windows.mjs    # Computer Use (Windows): enable built-in ui-cua, retire old cua-bundle/helperPath
 │  ├─ auto-review-model.mjs  # Auto review model override: installs the in-tree package
 │  └─ auto-review-model/ # in-tree package: reviewer provider/model redirect layer
 ├─ <id>/
@@ -49,8 +58,9 @@ The harness installs plugins into a *profile* (for the web surface, the `web`
 profile). `npm run install:plugins` (alias `npm run plugins`) runs every
 `plugins/*/install.mjs` in directory-name order. The `harness` wrapper owns no
 install of its own: its `install.mjs` only loads the sibling installers
-(`browser-use.mjs`, `cua-windows.mjs`, `auto-review-model.mjs`), each of which
-also runs standalone. Installers stay flat in that directory; `skills/` (WSL
+(`cua-legacy.mjs`, `browser-use.mjs`, `cua-windows.mjs`,
+`auto-review-model.mjs`, `sidechat.mjs`), each of which also runs standalone.
+Installers stay flat in that directory; `skills/` (WSL
 skill templates) and `auto-review-model/` (the in-tree override package) are its
 only subdirectories. Plugin
 wrappers delegate the shared pipeline to `scripts/plugin-install.mjs` and
@@ -213,7 +223,7 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   - Auto review 模型覆盖（in-tree 包）：`dsh-auto-review-model` 位于 `plugins/harness/auto-review-model/`，在 `llm/stream` waterfall 上把 `purpose: 'auto-review'` 的审查请求改派到配置的 provider/model；与「自动授权审查」开关独立，`enabled: false` 或未配置路由时不注册监听；客户端半在插件信息页提供开关与 provider/model 下拉，保存即时写入 profile 的 Cordis patch。依赖 harness 内部约定，升级后按包 README 的「Harness 升级检查清单」复核
   - Browser Use / Playwright MCP（无本地包）npm包 ×2：`@deepseek-ai/dsh-browser-use@0.3.0-rc.2`（独占浏览器提供方注册服务）与 `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.3.0-rc.2`（逐 Session Chromium 工具）；两包均不声明 `dsh.bundle.patch`，按普通依赖安装并由 wrapper 显式挂载两行 insert（提供方行带 `config: mode launch/headless`，Chromium 路径安装时探测）。默认安装：`mode: launch` 下每个存活 Session 各持一份浏览器客户端
   - 侧栏对话（无本地包，官方实验插件）npm包：`@deepseek-ai/dsh-client-ui-sidechat@0.3.0-rc.2`（注册 `/side` 命令、`sidechat` 资源提供者与右侧栏 tab；自 `0.2.3-alpha.4` 起 Host 半不再是惰性条目：分叉由 `sidechat.fork` Remote 完成，`sideConversations` 投影与来源会话的 `plugin:client-ui-sidechat/forked` 记录让来源会话面板列出侧栏对话；该包包含右侧栏开始页入口卡片、消息选区悬浮胶囊的「侧边对话」操作、`sidechat.new` 快捷键与 `sidechat.archiveUnused` 静默归档，bundle patch 与 `ui-sidechat` 行未变；包声明 `dsh.bundle.patch`，由 bundle 层在 Web 各层之后插入 `ui-sidechat` 行，wrapper 不写手工 insert；默认 profile 不含它，靠本 wrapper 安装；从最后一个已完成回合分支，子对话记 `origin: 'side'`、左侧栏不列出）
-  - Computer Use（内置插件，本仓库不安装本体；Windows 上由 `cua-windows.mjs` 打开开关）：自 `0.3.0-rc.2` 起 `@deepseek-ai/dsh-cua-bundle` 退役，相关行随 `@deepseek-ai/dsh-web-app` bundle 的 `cua.patch.yml` 提供：`ui-cua`（`@deepseek-ai/dsh-cua`，工具面 + `cuaAccess` 服务）、分组 `cua-runtime` 下的 `cua-provider-registry`（`@deepseek-ai/dsh-computer-use` 的独占注册服务）、`cua-windows` / `cua-macos` 平台提供方、`frame-forwarding`、`app-cast`、`cua-animations`，全部经 `cuaEnabled` 门控。开关是 profile `cordis.patch.yml` 顶层 `ui-cua` 覆盖行的 `config.enabled`（插件页「内置插件配置 → 自动电脑操作」，默认 `false`）；`cua-windows.mjs` 把它设为 `true` 并保留其它偏好键，同时清掉旧 profile 里已退役的 `@deepseek-ai/dsh-cua-bundle` 选择、移除更早版本写进 `cua-windows` 行的 `config.helperPath`。`ctx.computerUse` 独占，旧版 wrapper 的 `computer-use` / `computer-use-cua-driver-native` 两行必须移除，否则先注册的一方占位、cua 链报 `service "computerUse" has been registered`、客户端显示 `Service "cuaAccess" is unavailable`。Windows 的 npm 包与 desktop 打包产物仍自带 `native/bin/win-<arch>/dsh-cua-windows.exe`，provider 按自身包根目录解析它
+  - Computer Use（内置插件，本仓库不安装本体；Windows 上由 `cua-windows.mjs` 打开开关）：自 `0.3.0-rc.2` 起 `@deepseek-ai/dsh-cua-bundle` 退役，相关行随 `@deepseek-ai/dsh-web-app` bundle 的 `cua.patch.yml` 提供：`ui-cua`（`@deepseek-ai/dsh-cua`，工具面 + `cuaAccess` 服务）、分组 `cua-runtime` 下的 `cua-provider-registry`（`@deepseek-ai/dsh-computer-use` 的独占注册服务）、`cua-windows` / `cua-macos` 平台提供方、`frame-forwarding`、`app-cast`、`cua-animations`，全部经 `cuaEnabled` 门控。开关是 profile `cordis.patch.yml` 顶层 `ui-cua` 覆盖行的 `config.enabled`（插件页「内置插件配置 → 自动电脑操作」，默认 `false`）；`cua-windows.mjs` 把它设为 `true` 并保留其它偏好键，同时清掉旧 profile 里已退役的 `@deepseek-ai/dsh-cua-bundle` 选择、移除更早版本写进 `cua-windows` 行的 `config.helperPath`。`ctx.computerUse` 独占，旧版 wrapper 的 `computer-use` / `computer-use-cua-driver-native` 两行必须移除，否则先注册的一方占位、cua 链报 `service "computerUse" has been registered`、客户端显示 `Service "cuaAccess" is unavailable`。rc.2 之前的旧 profile 由 `cua-legacy.mjs` 在下次安装/构建时自动清理：删除两段手工 insert，并通过 `dsh plugin remove` 移除 `@deepseek-ai/dsh-computer-use` 与 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native` 两个直接依赖（pnpm 会一并清掉被提升的旧包与 lockfile 条目）。旧依赖不清理的后果不止服务冲突：`0.2.2-alpha.2` 旧原生 provider 会把 `@deepseek-ai/dsh-mcp-client@0.2.2-alpha.2` 提升到 profile 顶层，盖住运行时的 `0.3.0-rc.2` 副本，新建会话会报 `McpClient.McpClientHost is not a constructor`。Windows 的 npm 包与 desktop 打包产物仍自带 `native/bin/win-<arch>/dsh-cua-windows.exe`，provider 按自身包根目录解析它
 - [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) npm包（跟踪 `dsh-pet@latest`；9 条 `@deepseek-ai/dsh*` peer 为 `^0.2.0-rc.1`，上界 `<0.3.0-0` 不接纳 `0.3.0-rc.2`，wrapper 传 `exempt` 按精确版本接受风险（随下一个 harness 版本失效）；包内 `dsh.compatibility.dshReleases` 列表仅作「验证于」展示、不参与准入判定），默认安装：host 半 inject 为 `webServer / agentDefaultModel / credentials / llm / commands / connection`，`agentDefaultModel` 由 base bundle 提供，`connection` 供桌面模式的「打开 AI 设置」使用；client 半的本地 inject（`src/client/app.ts`）为 `slots / locale / connection / remote / remote.commands / commandUi`，其中 `commandUi`（官方 dsh-client-ui-commands 的「/」命令服务，随 web-app bundle 挂载）就绪后 `/pet` 选择框才注册；声明层 `dsh.client.inject` 只列 `@deepseek-ai/dsh-client-connection`（随 web-app bundle 挂载）；系统通知走 host 转发通道（host 半监听 `session/event` / `agent/error`，把帧落在 `/dsh-pet-7340/notify`，浏览器半每秒轮询该路由）。0.4.x 新增语音播报（`@andresaya/edge-tts`）、睡觉/说梦话、待办提醒、点击音效与系统托盘等，默认配置键由包内 `assets/config.jsonc` 提供；用户层配置为 `$DSH_HOME/dsh-pet/main-config.jsonc`（旧 `main-config.json` 仍被读取并迁移），安装后自动注入 `display:"web"` 屏蔽桌面 Electron 模式（见 [dsh-pet/README.md](dsh-pet/README.md)）
 - [dsh-commandcode-provider](https://github.com/Mars-Sea/dsh-commandcode-provider) npm包（跟踪 `@mars-sea/dsh-commandcode-provider@latest`；自 `0.19.0` 起 `engines.dsh` 为析取区间 `>=0.2.2-rc.1 <0.2.3-0 || >=0.2.3-alpha.2 <0.2.4-0`，两段分别覆盖 0.2.2 与 0.2.3 线，`<0.2.4-0` 上界不接纳 pinned 的 `0.3.0-rc.2`，wrapper 传 `exempt` 按精确版本接受风险（上游放宽区间后删掉即可）；准入闸门只按 `engines.dsh` 判定，其 `@deepseek-ai/dsh-*` peer 区间与之相同；`dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；注意 `engines.node >=24.9`，低于 harness 0.3.0-rc.2 的 `^24.22.3 || >=26.13.1`；其 bundle 层插入 entry id `llm-commandcode`）
 - [dsh-pause](https://github.com/better-er/dsh-pause) npm包（跟踪 `dsh-pause@latest`；「DSH·暂停」：host 半在 `agent/pre-step` waterfall 上卡出暂停点（每个 turn 的首次请求不停、不打断在途调用），browser 半经 `conversation.input.right` slot 在 composer 工具行渲染开关与放行控件，会话开关默认关闭（Config `defaultEnabled`）；另有键盘 Pause 键切换，以及模型空闲且输入为空时连按两次回车的「强制继续」（经 `agent.followup` 送一条内容为空的唤醒消息，不产生用户消息）；RPC 走插件向 webServer 自注册的 `/dsh-pause` 前缀路由。manifest 无 `engines.dsh`，六条 `@deepseek-ai/dsh*` peer 均为 `^0.2.0-rc.2`，上界 `<0.3.0-0` 不接纳 `0.3.0-rc.2`，wrapper 传 `exempt` 按精确版本接受风险；它的 `/dsh-pause` 路由围栏依赖已被移除的 `connection.requestRejection`，由本仓库 in-tree 的 `connection-compat` 按 `connection.admit()` 补回，两者成对保留（另有非 dsh 的 `@deepseek-ai/schemastery >=3.18.0` peer，不进准入闸门）；`engines.node` 声明 `>=26.3.1`，与 harness 的 `^24.22.3 || >=26.13.1` 不同，profile 未开 `engine-strict` 故只告警。包声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-pause`）
@@ -520,8 +530,8 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   installed. See the upstream repository and https://dsh.r2049.cn/app.
 - `harness` — a single flat wrapper at `harness/` that owns the plugins it
   installs: `install.mjs` only loads the sibling installers
-  `browser-use.mjs`, `auto-review-model.mjs`, `cua-windows.mjs` and
-  `sidechat.mjs`. Installers
+  `cua-legacy.mjs`, `browser-use.mjs`, `auto-review-model.mjs`,
+  `cua-windows.mjs` and `sidechat.mjs`. Installers
   stay flat in that directory; `skills/` (WSL skill templates) and
   `auto-review-model/` (an in-tree override package of this repository) are its
   only subdirectories. Auto review itself is not installed here:
@@ -581,6 +591,15 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
     `computer-use-cua-driver-native`) must be removed: when both are present one
     side wins and the cua chain reports `service "computerUse" has been
     registered`, which the client shows as `Service "cuaAccess" is unavailable`.
+    `harness/cua-legacy.mjs` does that cleanup on every platform on the next
+    install/build: it strips the two manual insert rows and removes the old
+    `@deepseek-ai/dsh-computer-use` /
+    `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native` dependencies
+    through `dsh plugin remove`. Removing the old dependencies matters beyond
+    the service conflict: the `0.2.2-alpha.2` native provider depends on
+    `@deepseek-ai/dsh-mcp-client@0.2.2-alpha.2`, which pnpm hoists to the
+    profile root and shadows the runtime's `0.3.0-rc.2` copy, so creating a new
+    session fails with `McpClient.McpClientHost is not a constructor`.
     On Windows the `cua-windows` row needs no `config.helperPath` since
     `0.2.3-alpha.4`: the published npm package and the packaged desktop app
     both carry `native/bin/win-<arch>/dsh-cua-windows.exe`, and the provider
