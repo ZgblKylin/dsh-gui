@@ -38,12 +38,13 @@
  * the guest is unloaded, the connection is brought down, and the normal connect
  * flow runs again (persisting nothing, since the tab and connection already
  * exist). Restarting goes one step further: the host stops the remote dsh
- * process and launches it again, then the fresh guest loads the new URL. Both
- * controls sit behind one `⋯` menu on the tab row; the active row pins the menu
- * trigger and the close button, while a background row reveals its actions on
- * hover or keyboard focus. An addressed (`url`) tab has no host-managed backend,
- * so its refresh unloads and reloads the address and its restart entry is
- * disabled.
+ * process and launches it again, then the fresh guest loads the new URL.
+ * Shutting down stops the remote dsh process and its tmux session without
+ * relaunching it, then closes the tab. These controls sit behind one `⋯` menu on
+ * the tab row; the active row pins the menu trigger and the close button, while
+ * a background row reveals its actions on hover or keyboard focus. An addressed
+ * (`url`) tab has no host-managed backend, so its refresh unloads and reloads
+ * the address and its restart and shutdown entries are disabled.
  *
  * Editing: tabs stay open independently of the saved connections that produced
  * them, so closing a tab never forgets a connection. Every change is persisted
@@ -66,6 +67,7 @@ import {
   forgetConnection,
   putTabs,
   restartConnection,
+  shutdownConnection,
   upConnection,
 } from './api.ts'
 import type { DesktopBrowserBridge } from './bridge.ts'
@@ -135,9 +137,10 @@ const ADD_LABEL = '新增标签'
 const MENU_GLYPH = '⋯'
 /** Accessible name of the per-tab action menu. */
 const MENU_LABEL = '标签操作'
-/** Item glyphs: the conventional refresh, restart, and close marks. */
+/** Item glyphs: the conventional refresh, restart, power, and close marks. */
 const MENU_ICON_REFRESH = '⟳'
 const MENU_ICON_RESTART = '⟲'
+const MENU_ICON_SHUTDOWN = '⏻'
 const MENU_ICON_DISCONNECT = '✕'
 /** How often a connecting tab asks for its progress log. */
 const LOG_POLL_MS = 500
@@ -370,6 +373,7 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge, nativeTabViews =
   const menuEntries = (tab: DesktopTab): TabMenuEntry[] => {
     const busy = refreshing.has(tab.id) || connecting.has(tab.id)
     const managed = tab.url === undefined
+    const shutdownable = managed && (tab.ssh !== undefined || tab.wsl !== undefined)
     return [
       { action: 'refresh', label: '刷新', icon: MENU_ICON_REFRESH, disabled: busy },
       {
@@ -378,6 +382,17 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge, nativeTabViews =
         icon: MENU_ICON_RESTART,
         disabled: busy || !managed,
         ...(managed ? {} : { title: '该标签指向固定地址，没有由本应用管理的远端 dsh 进程' }),
+      },
+      {
+        action: 'shutdown',
+        label: '关闭',
+        icon: MENU_ICON_SHUTDOWN,
+        disabled: busy || !shutdownable,
+        title: shutdownable
+          ? '关闭远端 dsh 与 tmux 会话，并关闭该标签页'
+          : managed
+            ? 'ds-harness-remote 连接没有由本应用管理的远端 tmux 会话'
+            : '该标签指向固定地址，没有由本应用管理的远端 dsh 与 tmux 会话',
       },
       { action: 'disconnect', label: '断开', icon: MENU_ICON_DISCONNECT, title: `关闭 ${tab.title} 标签页（断开连接）` },
     ]
@@ -391,6 +406,10 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge, nativeTabViews =
     }
     if (action === 'restart') {
       guard(restartTab(tab.id), 'restart')
+      return
+    }
+    if (action === 'shutdown') {
+      guard(shutdownTab(tab.id), 'shutdown')
       return
     }
     guard(closeTab(tab.id), 'close')
@@ -654,6 +673,53 @@ export function createDesktopTabs(bridge: DesktopBrowserBridge, nativeTabViews =
       stopLog()
       failTab(id, text)
       view.fail(id, `${tab.title} 重启失败：${text}`)
+      reapLog(id, run)
+    } finally {
+      if (attempts.get(id) === run) connecting.delete(id)
+      refreshing.delete(id)
+    }
+  }
+
+  /**
+   * Shut one tab's remote backend down: ask the host to stop the remote dsh
+   * process and its shared tmux session, then close the tab. Only `ssh`/`wsl`
+   * connections are supported.
+   *
+   * The placeholder and polled log stay visible while the remote stop command
+   * runs. A failure keeps the tab open with the reason, so the action can be
+   * retried.
+   */
+  async function shutdownTab(id: string): Promise<void> {
+    const tab = tabs.find((candidate) => candidate.id === id)
+    if (tab === undefined || isLocalTab(tab)) return
+    // Only ssh/wsl connections have a host-managed tmux session; the menu entry
+    // is disabled for addressed and remote-tab connections.
+    if (tab.url !== undefined) return
+    if (tab.ssh === undefined && tab.wsl === undefined) return
+    if (refreshing.has(id) || connecting.has(id)) return
+    refreshing.add(id)
+    const run = beginAttempt(id)
+    connecting.add(id)
+    view.open(id, tab.title)
+    let stopLog: () => void = () => {}
+    try {
+      clearTabError(id)
+      await downConnection(id).catch((error: unknown) => {
+        console.warn(`[dsh-desktop-tabs] could not bring connection '${id}' down before shutting it down:`, error)
+      })
+      if (attempts.get(id) !== run) return
+      stopLog = pollConnectionLog(id, run)
+      await shutdownConnection(id)
+      if (attempts.get(id) !== run) return
+      stopLog()
+      clearTabError(id)
+      await closeTab(id)
+    } catch (error: unknown) {
+      if (attempts.get(id) !== run) return
+      const text = message(error)
+      stopLog()
+      failTab(id, text)
+      view.fail(id, `${tab.title} 关闭失败：${text}`)
       reapLog(id, run)
     } finally {
       if (attempts.get(id) === run) connecting.delete(id)

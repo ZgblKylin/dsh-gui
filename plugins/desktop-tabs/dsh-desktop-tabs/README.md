@@ -6,7 +6,8 @@ desktop 端多 host 标签页原型：在 Windows 标题栏菜单右侧画一条
 `window.dshDesktop.tabViews` 时是主进程的 `WebContentsView`（见「自建 WebContentsView
 视图层」），否则是 `dshDesktop.browser` 租约下的 `<webview>`。每个远端标签行尾有一个
 `⋯` **标签操作菜单**：**`⟳` 刷新**（卸载该标签的内容并
-重新建立连接）、**`⟲` 重启**（关闭由本应用管理的 dsh 进程后重新拉起）、**`✕` 断开**
+重新建立连接）、**`⟲` 重启**（关闭由本应用管理的 dsh 进程后重新拉起）、**`⏻` 关闭**
+（关闭远端 dsh 与 tmux 会话后关闭该标签页）、**`✕` 断开**
 （关闭该标签页，只断开本地侧）。只有前台标签固定显示 `⋯` 与 `✕`，非前台标签在悬停或键盘
 聚焦时才显示这两个按钮。
 `+` 面板管理**已保存连接**、`~/.ssh/config` 的 SSH 主机与 `wsl.exe -l -v` 的 WSL 发行版：
@@ -48,7 +49,7 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | host 半 | `src/remote/wsl.ts` | `wsl.exe` 传输层（`-d <发行版>` / `-u <账号>`、脚本走 stdin 的 `bash -l -s`、`WSL_UTF8` 与 UTF-16LE 兜底解码）、发行版列表解析、端口探测脚本、启动失败分类 |
 | client 半 | `src/client/index.ts` | 探测 `window.dshDesktop.browser`（protocol version 1）；缺失则完全惰性 |
 | client 半 | `src/client/tabs.ts` | 标签条几何、标签与连接状态、切换与增删改、持久化、连接日志轮询、标签操作菜单的接线 |
-| client 半 | `src/client/tab-menu.ts` | 标签操作下拉菜单：刷新/重启/断开三项（各带图标）、定位与视口夹取、键盘导航、失焦/滚动/Esc 关闭 |
+| client 半 | `src/client/tab-menu.ts` | 标签操作下拉菜单：刷新/重启/关闭/断开四项（各带图标）、定位与视口夹取、键盘导航、失焦/滚动/Esc 关闭 |
 | 双壳共享 | `src/client/ui/connection-list.js` | `+` 面板：搜索框、可折叠的「已配置」「SSH 主机」「WSL 主机」三组、行内编辑/删除（无 import 纯 DOM 工厂） |
 | 双壳共享 | `src/client/ui/connection-settings.js` | 右侧启动参数面板：账号、工作路径、启动命令、两个内置预设、确认/取消（无 import 纯 DOM 工厂） |
 | client 半 | `src/client/api.ts` | 宿主 API 客户端（读写 `{ tabs, connections }`、连接状态、`up`/`down`、SSH 与 WSL 主机） |
@@ -112,6 +113,7 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
 | `POST` | `/desktop-tabs/api/connections/<id>/up` | 建立该连接，返回 `{ url }` |
 | `POST` | `/desktop-tabs/api/connections/<id>/down` | 断开并回收该连接（只断本地侧） |
 | `POST` | `/desktop-tabs/api/connections/<id>/restart` | 关闭由本应用管理的 dsh 进程后重新拉起，返回 `{ url }` |
+| `POST` | `/desktop-tabs/api/connections/<id>/shutdown` | 关闭远端 dsh 与 tmux 会话（仅 `ssh`/`wsl` 连接），不重新拉起 |
 | `GET` | `/desktop-tabs/api/connections` | 各连接的 `state`/`url`/`error` 与 `log` |
 | `GET` | `/desktop-tabs/api/ssh-hosts` | `~/.ssh/config` 中可导入的 Host |
 | `GET` | `/desktop-tabs/api/wsl-hosts` | `wsl.exe -l -v` 报告的 WSL 发行版（`{ hosts: [{ name, state?, version?, default? }] }`）；WSL 不可用时仍返回 200 + 空列表 + `error` |
@@ -132,12 +134,14 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   自身 hover 时改颜色）。文本按钮保留 `aria-pressed` 与 `aria-label` 语义、`⋯`/`✕` 带
   `aria-label`，键盘仍可分别聚焦；点文本激活标签，点 `⋯` 打开标签操作菜单，点 `✕` 关闭该标签
   （`stopPropagation`，不触发激活）。
-- **标签操作菜单**：`⋯` 在行尾弹出三项：`⟳` **刷新**、`⟲` **重启**、`✕` **断开**。**刷新**
-  卸载该标签当前内容并重新建立连接；**重启**关闭由本应用管理的 dsh 进程后重新拉起；**断开**
+- **标签操作菜单**：`⋯` 在行尾弹出四项：`⟳` **刷新**、`⟲` **重启**、`⏻` **关闭**、`✕` **断开**。**刷新**
+  卸载该标签当前内容并重新建立连接；**重启**关闭由本应用管理的 dsh 进程后重新拉起；**关闭**
+  关闭远端 dsh 与 `dsh-gui` tmux 会话后关闭该标签页；**断开**
   关闭该标签页（与 `✕` 相同，只断本地侧）。菜单是应用文档里的 fixed 弹层，优先贴在触发器
   下方，空间不足时翻到上方，并在视口内夹取；`Esc`、菜单外按下指针、窗口
   `blur`/`resize`/`scroll` 都关闭，`↑`/`↓`、`Home`/`End` 在可用项间移动焦点，关闭后 `Esc`
-  把焦点交还触发器。`url` 标签没有由本应用管理的进程，「重启」显示为禁用并说明原因。
+  把焦点交还触发器。`url` 标签没有由本应用管理的进程，「重启」与「关闭」显示为禁用并说明原因；
+  `remote`（ds-harness-remote）连接没有远端 tmux 会话，「关闭」同样禁用并说明原因。
 - **只有前台标签固定显示 `⋯` 与 `✕`**；非前台标签在悬停或键盘聚焦（`focus-within`）时显示，
   菜单打开期间该行也保持显示。按钮组用 `visibility` 隐藏而不是 `display: none`，所以出现时
   标签宽度不跳变，隐藏时也不进入 tab 序。
@@ -154,9 +158,11 @@ Tauri 壳（`web` profile）的 SSH 远程连接不再有自己的 `ssh2` 实现
   再走一次正常的 `up` 流程，占位页与连接日志照常显示；`remote` 标签先停本机子后端再重新启动；
   `url` 标签没有连接，卸载后重新加载同一地址即可。**重启**（`ssh`/`wsl` 标签）在本地清理后
   对远端执行 `tmux kill-session -t dsh-gui`，再走正常 `up` 拉起新进程；`remote` 标签停止
-  本机子后端后重新 spawn。`down`/`dispose` 只断本地侧，重启是唯一会向远端发送停止命令的动作。
-  连接正在进行中的标签忽略刷新/重启，以免中断刚建立的会话；两者都不写配置，标签与连接条目
-  保持不变。
+  本机子后端后重新 spawn。**关闭**（`ssh`/`wsl` 标签）同样在本地清理后对远端执行
+  `tmux kill-session -t dsh-gui`，但不再拉起；成功后关闭该标签页，失败时保留标签并显示原因；
+  `remote` 标签没有远端 tmux 会话，「关闭」禁用。`down`/`dispose` 只断本地侧，
+  重启与关闭会向远端发送停止命令。连接正在进行中的标签忽略刷新/重启/关闭，以免中断刚建立的
+  会话；刷新与重启不写配置，关闭成功后移除该标签并持久化，连接条目仍然保留。
 - 标签条右侧的 `+` 打开面板：**搜索框**对「已配置」「SSH 主机」「WSL 主机」三组做大小写
   不敏感的模糊筛选（子序列匹配连接的类型前缀/`title`/`id`/`ssh.host`/`wsl.distro`/`account`，
   SSH 主机的 `alias`/`HostName`/`User`，以及 WSL 发行版的名称/状态/版本），每次输入即刷新；
@@ -381,7 +387,7 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
 - **快照**：插件 client 半运行在稳定 origin `dsh-app://app`，把每个标签的 guest `localStorage` 快照保存在自己的 `localStorage` 中，键为 `dsh.desktop-tabs.guest-storage.v1:<tabId>`，值为 `{ origin, entries, updatedAt }`。`origin` 是快照时 guest 的完整 `location.origin`，用于诊断；恢复时只比较其中的 scheme 与 hostname，本地端口允许变化。
 - **保存**：目标文档 `did-stop-loading` 且 guest 空闲时，在 guest 内读出全部 `localStorage` 键值并写回快照；已就绪的 guest 另外每 2 s（`GUEST_STORAGE_SAVE_INTERVAL_MS`）保存一次，并在拆除 guest 之前（关闭标签、刷新、重启）做一次带 800 ms 上限（`GUEST_STORAGE_FLUSH_TIMEOUT_MS`）的冲存。单个快照上限为 256 KiB（UTF-8 序列化后的字节数），超限时不写入、保留已有快照并返回一条诊断；`executeJavaScript` 在导航中或 guest 已销毁时失败，一律静默放弃。
 - **恢复**：目标文档第一次 `dom-ready` 后，比对快照与 guest 当前 `localStorage`，只写回 guest 缺失的键（已有键保持原值），随后调用一次 `webview.reload()`，让页面脚本读到恢复后的值。写回前先在 guest 的 `sessionStorage` 写入标记 `__dshDesktopTabsGuestStorageRestored`；同一次文档生命周期里的 reload 再次触发 `dom-ready` 时看到标记即跳过，因此最多重载一次。guest 的 scheme 或 hostname 与快照不同时（换了目标）不写入，只返回诊断；只有本地端口不同时仍恢复——WSL 转发的本地端口可能随端口扫描变化，SSH 隧道端口已按连接 id 稳定（见「远程连接生命周期（tmux 长期存活）」）。
-- **删除**：关闭标签（`✕` 或菜单「断开」）或删除其连接时删除该标签的快照；切换标签、隐藏图层、刷新、重启与 dispose 都保留快照。
+- **删除**：关闭标签（`✕`、菜单「断开」或「关闭」）或删除其连接时删除该标签的快照；切换标签、隐藏图层、刷新、重启与 dispose 都保留快照。
 - **代价**：首次恢复可能多一次页面重载；快照包含远端页面的全部 `localStorage`，其中可能有页面自己保存的 token 一类数据；周期保存意味着进程在两次保存之间被杀时最多丢失 2 s 内的写入，拆除前冲存覆盖「改完设置立刻重启」，但冲存失败或应用被强杀时仍可能丢最后一次写入；快照只按标签 id 保存，scheme 或 host 改变时旧快照不会被迁移，下一次保存会用新目标的 guest 状态覆盖它。
 
 ## 凭据
@@ -437,11 +443,11 @@ Electron 不为 `<webview>` guest 提供默认右键菜单（desktop 主进程�
   启动期 `EADDRINUSE` 兜底判定端口占用。
 - WSL 连接要求发行版内有 `tmux`（与 SSH 远端相同）：缺失时错误文案给出安装提示；同一发行版
   的不同账号因 tmux 会话按用户隔离，各自维护自己的 `dsh-gui` 后端。
-- 「重启」关闭的是共享的 `dsh-gui` tmux 会话：同一远端主机/发行版上的其他标签（以及同时使用
+- 「重启」与「关闭」都会杀掉共享的 `dsh-gui` tmux 会话：同一远端主机/发行版上的其他标签（以及同时使用
   该后端的 Tauri 外壳或 `dsh-remote`）都会失去后端，需要各自刷新/重启才能接上新进程。重启
-  不修改标签或连接配置。
-- `url`/`port` 标签只指向一个固定地址，没有由本插件管理的远端进程，菜单里的「重启」禁用；
-  「刷新」只重新加载该地址。
+  不修改标签或连接配置；关闭成功后移除该标签，连接仍保留。
+- `url`/`port` 标签只指向一个固定地址，没有由本插件管理的远端进程，菜单里的「重启」与「关闭」禁用；
+  「刷新」只重新加载该地址。`remote`（ds-harness-remote）连接没有远端 tmux 会话，「关闭」也禁用。
 - WSL 的 `<webview>` 地址是 `127.0.0.1:<端口>`，与桌面应用自身 Host 端口相同时会被外壳当作
   应用自身 authority 拒绝；端口扫描会跳过 Windows 本机已占用的端口，实际不会选中它。
 - SSH 主机列表只解析 `Host`/`HostName`/`User`/`Port`，不跟随 `Include`，不展开通配符与取反
@@ -516,11 +522,12 @@ Windows 49152+ 临时段），从该端口起最多探测 8 个候选，被占�
 运行，下次打开同一连接直接复用；应用被强退或崩溃也不会留下孤儿进程，因此不存在也不会维护
 `desktop-tabs-remote.json` 一类的进程记录。
 
-**重启**（`POST .../restart`）是唯一例外：它先做 `down` 的本地清理，再对远端执行
-`tmux kill-session -t dsh-gui` 杀掉共享会话里的 dsh 进程，随后走正常的 `up` 流程重新拉起
-并返回新的 URL。`remote` 标签没有远端 tmux 会话，重启由 supervisor 停止本机子后端后重新
-spawn。重启不写配置；它影响共享同一 `dsh-gui` 会话的其他标签/外壳，那些页面需要再刷新或
-重启才能接上新进程（见「已知限制」）。
+**重启**（`POST .../restart`）与**关闭**（`POST .../shutdown`，仅 `ssh`/`wsl` 连接）是例外：
+两者都先做 `down` 的本地清理，再对远端执行 `tmux kill-session -t dsh-gui` 杀掉共享会话里的
+dsh 进程；重启随后走正常的 `up` 流程重新拉起并返回新的 URL，关闭不再拉起，成功后客户端移除
+该标签。`remote` 标签没有远端 tmux 会话，重启由 supervisor 停止本机子后端后重新 spawn，
+不提供关闭动作。重启不写配置，关闭只移除标签；两者都影响共享同一 `dsh-gui` 会话的其他标签/
+外壳，那些页面需要再刷新或重启才能接上新进程（见「已知限制」）。
 
 旧日志必须在建立新会话之前消失：pane 是交互式登录 shell，`~/.bashrc` 一类初始化完成前
 `> $HOME/.dsh-gui-remote.log` 尚未执行，此时采集端口会读到上一轮残留的 `dsh web:` 行，把隧道
@@ -697,10 +704,10 @@ npm run build:desktop -- --plugins-only   # 装进 <runtime-root>/.dsh/profiles/
 包内直接构建：`pnpm install && pnpm run build`（产出 `lib/index.js` 与 `lib/client.js`）。
 
 行为测试直接以 Node 运行 `tests/` 下的脚本（`pnpm run test` 依次执行）：`remote.test.mjs`
-（host 半的会话脚本、重启顺序与路由、本地隧道端口的推导/顺延/回退）、`wsl.test.mjs`（WSL 传输层：输出解码、发行版列表解析、端口探测
+（host 半的会话脚本、重启与关闭顺序及路由、本地隧道端口的推导/顺延/回退）、`wsl.test.mjs`（WSL 传输层：输出解码、发行版列表解析、端口探测
 脚本、启动失败分类、错误码诊断、脚本通道清洗）、`panel.spec.ts`（双壳共用控件：`+` 面板三组、
 连接方式前缀、WSL 主机行、搜索筛选与折叠、行内编辑/删除、配置面板账号字段与 draft、预设与
-确认取消、失败文案在面板内可见、两面板的可见性回调只报一次开/关）、`tab-menu.spec.ts`（标签操作菜单：三项与图标、禁用项、选中/关闭、
+确认取消、失败文案在面板内可见、两面板的可见性回调只报一次开/关）、`tab-menu.spec.ts`（标签操作菜单：四项与图标、禁用项、选中/关闭、
 定位夹取、键盘导航与 Esc 焦点归还）、`view-retention.spec.ts`（切换保留、刷新卸载、租约与轮询
 释放、窗口标题跟随活跃标签与恢复）、`window-title.spec.ts`（窗口标题状态机：采样、接管期间
 写回、远程切换不重采样、恢复与 dispose）、`clipboard-relay.spec.ts`、`notify-relay.spec.ts`

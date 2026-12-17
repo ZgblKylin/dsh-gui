@@ -201,6 +201,7 @@ function triggerRect(left: number): { left: number; top: number; right: number; 
 const entries = [
   { action: 'refresh' as const, label: '刷新', icon: '⟳' },
   { action: 'restart' as const, label: '重启', icon: '⟲', disabled: true, title: '没有可重启的进程' },
+  { action: 'shutdown' as const, label: '关闭', icon: '⏻', title: '关闭远端 dsh 与 tmux 会话' },
   { action: 'disconnect' as const, label: '断开', icon: '✕', title: '关闭标签页' },
 ]
 
@@ -228,13 +229,15 @@ const entries = [
   check(root?.getAttribute('aria-label') === '标签操作 A', 'open: the root carries the accessible name')
   check(anchor.getAttribute('aria-expanded') === 'true', 'open: the trigger reports the menu expanded')
   const items = itemsOf(root)
-  check(items.length === 3, 'open: three entries are rendered')
-  check(items[0].getAttribute('aria-label') === '刷新' && items[2].getAttribute('aria-label') === '断开', 'open: entries keep their plain labels')
+  check(items.length === 4, 'open: four entries are rendered')
+  check(items[0].getAttribute('aria-label') === '刷新' && items[3].getAttribute('aria-label') === '断开', 'open: entries keep their plain labels')
   check(childWith(items[0], TAB_MENU_LABEL_ATTR)?.textContent === '刷新', 'open: the first label is rendered beside its icon')
-  check(childWith(items[2], TAB_MENU_LABEL_ATTR)?.textContent === '断开', 'open: the disconnect label is rendered beside its icon')
+  check(childWith(items[2], TAB_MENU_LABEL_ATTR)?.textContent === '关闭', 'open: the shutdown label is rendered beside its icon')
+  check(childWith(items[3], TAB_MENU_LABEL_ATTR)?.textContent === '断开', 'open: the disconnect label is rendered beside its icon')
   check(childWith(items[0], TAB_MENU_ICON_ATTR)?.textContent === '⟳', 'open: refresh renders the refresh glyph')
   check(childWith(items[1], TAB_MENU_ICON_ATTR)?.textContent === '⟲', 'open: restart uses its own glyph')
-  check(childWith(items[2], TAB_MENU_ICON_ATTR)?.textContent === '✕', 'open: disconnect renders the close glyph')
+  check(childWith(items[2], TAB_MENU_ICON_ATTR)?.textContent === '⏻', 'open: shutdown uses the power glyph')
+  check(childWith(items[3], TAB_MENU_ICON_ATTR)?.textContent === '✕', 'open: disconnect renders the close glyph')
   check(childWith(items[0], TAB_MENU_ICON_ATTR)?.getAttribute('aria-hidden') === 'true', 'open: the decorative glyph is hidden from the accessible name')
   check(items[1].disabled === true, 'open: the disabled entry is disabled')
   check(items[1].getAttribute('aria-label') === '重启', 'open: a disabled entry keeps its plain label')
@@ -260,12 +263,18 @@ const entries = [
     },
   })
   const reopened = menuRoot(dom)
-  itemsOf(reopened)[2].dispatch('click')
+  itemsOf(reopened)[3].dispatch('click')
   check(selected.at(-1) === 'disconnect', 'select: the enabled entry reports its action')
   check(openWhileSelecting === undefined, 'select: the menu is closed before the action runs')
   check(menu.element === undefined, 'select: the controller reports closed')
   check(anchor.getAttribute('aria-expanded') === 'false', 'select: the trigger reports collapsed')
   check(closed === 2, 'select: each closed menu reports exactly once')
+
+  // The shutdown entry reports its own action before the menu closes.
+  menu.open({ anchor, label: '标签操作 A', entries, select: (action) => { selected.push(action) } })
+  itemsOf(menuRoot(dom))[2].dispatch('click')
+  check(selected.at(-1) === 'shutdown', 'select: the shutdown entry reports its action')
+  check(menu.element === undefined, 'select: the shutdown entry closes the menu')
 
   // A pointer inside the trigger is the toggle's business; anywhere else closes.
   menu.open({ anchor, label: '标签操作 A', entries, select: (action) => { selected.push(action) } })
@@ -289,13 +298,15 @@ const entries = [
   dom.document.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} })
   check(roving[2].focused === true, 'keys: ArrowDown skips the disabled entry')
   dom.document.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} })
+  check(roving[3].focused === true, 'keys: ArrowDown continues to the next enabled entry')
+  dom.document.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} })
   check(roving[0].focused === true, 'keys: ArrowDown wraps to the first enabled entry')
   dom.document.dispatch('keydown', { key: 'End', preventDefault() {} })
-  check(roving[2].focused === true, 'keys: End focuses the last enabled entry')
+  check(roving[3].focused === true, 'keys: End focuses the last enabled entry')
   dom.document.dispatch('keydown', { key: 'Home', preventDefault() {} })
   check(roving[0].focused === true, 'keys: Home focuses the first enabled entry')
   dom.document.dispatch('keydown', { key: 'ArrowUp', preventDefault() {} })
-  check(roving[2].focused === true, 'keys: ArrowUp wraps backwards over the disabled entry')
+  check(roving[3].focused === true, 'keys: ArrowUp wraps backwards over the disabled entry')
 
   // Reopening replaces the previous root instead of stacking a second one.
   menu.open({ anchor, label: '标签操作 B', entries, select: (action) => { selected.push(action) } })
@@ -311,7 +322,7 @@ const entries = [
   menu.open({ anchor, label: '标签操作 A', entries, select: (action) => { selected.push(action) } })
   menu.dispose()
   check(menu.element === undefined, 'dispose: the open menu closes')
-  check(closed === 7, 'dispose: every open reported its close')
+  check(closed === 8, 'dispose: every open reported its close')
   menu.open({ anchor, label: '标签操作 A', entries, select: (action) => { selected.push(action) } })
   check(menu.element === undefined, 'dispose: a later open is ignored')
 }

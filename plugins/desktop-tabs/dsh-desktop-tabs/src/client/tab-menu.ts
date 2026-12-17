@@ -23,7 +23,7 @@ export const TAB_MENU_ICON_ATTR = 'data-dsh-desktop-tabs-tab-menu-icon'
 export const TAB_MENU_LABEL_ATTR = 'data-dsh-desktop-tabs-tab-menu-label'
 
 /** The actions one tab menu offers. */
-export type TabMenuAction = 'refresh' | 'restart' | 'disconnect'
+export type TabMenuAction = 'refresh' | 'restart' | 'shutdown' | 'disconnect'
 
 /** One rendered item. */
 export interface TabMenuEntry {

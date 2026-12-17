@@ -299,6 +299,89 @@ rmSync(routeHome, { recursive: true, force: true })
   rmSync(restartHome, { recursive: true, force: true })
 }
 
+// ---------------------------------------------------------------- shutdown
+// `shutdown` is the other action allowed to send a remote stop command: it
+// tears the local side down and kills the shared tmux session without starting
+// a fresh backend.
+{
+  const shutdownHome = mkdtempSync(join(tmpdir(), 'dsh-desktop-tabs-shutdown-'))
+  const calls = []
+  const manager = mod.createRemoteConnections({ dshHome: shutdownHome, tabs: async () => [] })
+  manager.targetFor = async (id) => ({ id, channel: { kind: 'ssh', host: 'peer' } })
+  manager.teardownLocal = (id) => { calls.push(['down', id]) }
+  manager.runTracked = async (id, channel, command) => {
+    calls.push(['kill', id, command])
+    return ''
+  }
+  manager.establish = async (id) => {
+    calls.push(['up', id])
+    return { url: 'http://127.0.0.1:45678/?token=ShutdownToken' }
+  }
+  await manager.shutdown('peer')
+  assert.deepEqual(calls.map((entry) => entry[0]), ['down', 'kill'], 'shutdown tears down locally then kills the remote session without reconnecting')
+  assert.equal(calls[1][1], 'peer', 'the shutdown kill targets the advertised tab')
+  assert.ok(calls[1][2].includes(`tmux kill-session -t ${mod.TMUX_SESSION}`), 'shutdown kills the shared tmux session')
+  assert.equal(manager.status().length, 0, 'a completed shutdown leaves no live connection record')
+  const revived = await manager.up('peer')
+  assert.equal(revived.url, 'http://127.0.0.1:45678/?token=ShutdownToken', 'a later up starts the backend again')
+  assert.deepEqual(calls.map((entry) => entry[0]), ['down', 'kill', 'up'], 'up after shutdown establishes a fresh connection')
+  manager.dispose()
+
+  // Route dispatch: shutdown is for ssh/wsl connections only; a saved
+  // remote-tab id is refused and an unknown id fails without spawning.
+  const shutdownWebServer = {
+    host: '127.0.0.1',
+    routes: [],
+    register(route) {
+      this.routes.push(route)
+      return () => {
+        const at = this.routes.indexOf(route)
+        if (at !== -1) this.routes.splice(at, 1)
+      }
+    },
+  }
+  const fakeRemote = {
+    status: () => [],
+    connectionFor: (id) => (id === 'remote-1'
+      ? { id, title: '远程', remote: { targetDeviceId: 'device-1', workspacePath: '/w' } }
+      : undefined),
+    up: async () => { throw new Error('up must not be used by the shutdown test') },
+    down: async () => { throw new Error('down must not be used by the shutdown test') },
+    restart: async () => { throw new Error('restart must not be used by the shutdown test') },
+    forget: async () => {},
+    dispose: () => {},
+  }
+  const disposeShutdownRoutes = mod.registerRemoteConnections({}, shutdownWebServer, {
+    dshHome: shutdownHome,
+    tabs: async () => [],
+    remote: fakeRemote,
+  })
+  const actionRoute = shutdownWebServer.routes.find((route) => route.path === mod.CONNECTIONS_ROUTE_PREFIX && route.kind === 'prefix')
+
+  const remoteShutdown = fakeResponse()
+  await actionRoute.handler({
+    method: 'POST',
+    url: `${mod.CONNECTIONS_ROUTE_PREFIX}/remote-1/shutdown`,
+    headers: { host: '127.0.0.1:1' },
+    resume() {},
+  }, remoteShutdown)
+  assert.equal(remoteShutdown.status, 400, 'shutdown on a remote-tab connection is refused')
+  assert.match(JSON.parse(remoteShutdown.body).error, /ssh or wsl/u, 'the refusal names the supported connection kinds')
+
+  const unknownShutdown = fakeResponse()
+  await actionRoute.handler({
+    method: 'POST',
+    url: `${mod.CONNECTIONS_ROUTE_PREFIX}/not-remote/shutdown`,
+    headers: { host: '127.0.0.1:1' },
+    resume() {},
+  }, unknownShutdown)
+  assert.equal(unknownShutdown.status, 502, 'shutdown on an unknown id is refused')
+  assert.match(JSON.parse(unknownShutdown.body).error, /not a configured remote target/u)
+
+  disposeShutdownRoutes()
+  rmSync(shutdownHome, { recursive: true, force: true })
+}
+
 // ---------------------------------------------------------------- local-only teardown
 // `down`/`dispose` must stay local-only: disconnecting a tab with no established
 // connection completes without running any remote/WSL command. The manager has

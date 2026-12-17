@@ -97,6 +97,13 @@ export interface RemoteConnections {
    * @returns the loadable URL of the fresh backend.
    */
   restart(tabId: string): Promise<{ url: string }>
+  /**
+   * Shut the tab's remote backend down: tear the local side down and kill the
+   * shared tmux session so the remote dsh process stops. No fresh backend is
+   * started.
+   * @param tabId - id of a tab whose descriptor carries `ssh` or `wsl`.
+   */
+  shutdown(tabId: string): Promise<void>
   /** One row per configured remote tab, plus every tab with recorded state. */
   status(): RemoteConnectionStatus[]
   /** Tear every local connection down; remote backends keep running in tmux. */

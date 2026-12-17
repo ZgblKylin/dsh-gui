@@ -151,6 +151,18 @@ export async function restartConnection(id: string): Promise<string> {
 }
 
 /**
+ * Shut one connection's remote backend down: the host tears the local side down
+ * and stops the remote dsh process and its tmux session. No fresh backend is
+ * launched.
+ * @param id - the connection (and tab) id.
+ */
+export async function shutdownConnection(id: string): Promise<void> {
+  const path = `${CONNECTIONS_PATH}/${encodeURIComponent(id)}/shutdown`
+  const response = await fetch(path, { method: 'POST' })
+  if (!response.ok) throw new Error(await failure(response))
+}
+
+/**
  * Forget one saved remote-tab connection: the host half stops the child Harness,
  * revokes its client device, and removes its home directory.
  * @param id - the connection (and tab) id.

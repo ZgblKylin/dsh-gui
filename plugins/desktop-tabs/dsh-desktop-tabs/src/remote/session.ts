@@ -182,8 +182,8 @@ export class RemoteConnectionManager implements RemoteConnections {
   private readonly records = new Map<string, ConnectionRecord>()
   /** Established connections by tab id. */
   private readonly active = new Map<string, ActiveConnection>()
-  /** In-flight `up` calls by tab id, so concurrent requests share one attempt. */
-  private readonly pending = new Map<string, Promise<{ url: string }>>()
+  /** In-flight `up`/`restart`/`shutdown` calls by tab id, so concurrent requests share one attempt. */
+  private readonly pending = new Map<string, Promise<{ url: string } | undefined>>()
   /** Every ssh/wsl client currently owned by a tab, aborted by `down` and `dispose`. */
   private readonly children = new Map<string, Set<ChildProcess>>()
   /** Tabs whose in-WSL port probe already reported that neither tool exists. */
@@ -215,16 +215,24 @@ export class RemoteConnectionManager implements RemoteConnections {
     if (this.disposed) throw new Error('remote connections are disposed')
     const id = tabId.trim()
     if (id === '') throw new Error('a tab id is required')
-    const established = this.active.get(id)
-    if (established !== undefined) return { url: established.url }
-    const inFlight = this.pending.get(id)
-    if (inFlight !== undefined) return await inFlight
-    const attempt = this.establish(id)
-    this.pending.set(id, attempt)
-    try {
-      return await attempt
-    } finally {
-      this.pending.delete(id)
+    for (;;) {
+      const established = this.active.get(id)
+      if (established !== undefined) return { url: established.url }
+      const inFlight = this.pending.get(id)
+      if (inFlight !== undefined) {
+        // `up` and `restart` answer a URL; a concurrent `shutdown` settles with
+        // nothing, after which the tab has no backend to reuse.
+        const settled = await inFlight
+        if (settled !== undefined) return settled
+        continue
+      }
+      const attempt = this.establish(id)
+      this.pending.set(id, attempt)
+      try {
+        return await attempt
+      } finally {
+        this.pending.delete(id)
+      }
     }
   }
 
@@ -269,6 +277,49 @@ export class RemoteConnectionManager implements RemoteConnections {
     // tear down a working connection.
     const target = await this.targetFor(id)
     return await this.restartAttempt(id, target)
+  }
+
+  /** @inheritdoc */
+  async shutdown(tabId: string): Promise<void> {
+    if (this.disposed) throw new Error('remote connections are disposed')
+    const id = tabId.trim()
+    if (id === '') throw new Error('a tab id is required')
+    // A shutdown supersedes an in-flight connect: let it settle first, then
+    // stop the backend the connect may have just reused or created.
+    const inFlight = this.pending.get(id)
+    if (inFlight !== undefined) await inFlight.catch(() => undefined)
+    const attempt = this.shutdownFlow(id).then(() => undefined)
+    this.pending.set(id, attempt)
+    try {
+      await attempt
+    } finally {
+      this.pending.delete(id)
+    }
+  }
+
+  /** Resolve the target, then stop its remote backend. */
+  private async shutdownFlow(id: string): Promise<void> {
+    // Resolve before touching anything: an unknown or unconfigured tab must not
+    // tear down a working connection.
+    const target = await this.targetFor(id)
+    this.teardownLocal(id)
+    const record = this.record(id)
+    record.state = 'connecting'
+    record.log.length = 0
+    this.note(id, `正在关闭：关闭远端 tmux 会话 ${TMUX_SESSION}`)
+    try {
+      await this.runTracked(id, target.channel, killSessionScript(), CLEANUP_TIMEOUT_MS)
+    } catch (error: unknown) {
+      const reason = redactToken(message(error))
+      record.state = 'error'
+      record.error = reason
+      this.note(id, `关闭失败：${reason}`, 'warn')
+      throw new Error(reason)
+    }
+    // The remote session is gone; drop the progress record so the tab is idle
+    // until a later `up` starts a fresh backend.
+    this.records.delete(id)
+    this.log('info', `[dsh-desktop-tabs] remote '${id}' is shut down`)
   }
 
   /**

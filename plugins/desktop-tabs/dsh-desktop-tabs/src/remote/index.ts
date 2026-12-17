@@ -20,6 +20,7 @@
  * - `POST /desktop-tabs/api/connections/<id>/up` — connect, answer `{ url }`
  * - `POST /desktop-tabs/api/connections/<id>/down` — disconnect the local side only
  * - `POST /desktop-tabs/api/connections/<id>/restart` — stop the remote dsh and relaunch it
+ * - `POST /desktop-tabs/api/connections/<id>/shutdown` — stop the remote dsh and its tmux session
  * - `POST /desktop-tabs/api/connections/<id>/forget` — stop the child, revoke it, remove its home
  * - `GET  /desktop-tabs/api/ssh-hosts` — importable `~/.ssh/config` destinations
  * - `GET  /desktop-tabs/api/wsl-hosts` — installed WSL distributions
@@ -134,7 +135,7 @@ export const SSH_HOSTS_PATH = '/desktop-tabs/api/ssh-hosts'
 export const WSL_HOSTS_PATH = '/desktop-tabs/api/wsl-hosts'
 
 /** `/<tabId>/<action>` below the connection prefix. */
-const ACTION_PATTERN = /^\/([^/]+)\/(up|down|restart|forget)$/
+const ACTION_PATTERN = /^\/([^/]+)\/(up|down|restart|shutdown|forget)$/
 
 /**
  * Create the in-process connection manager.
@@ -227,7 +228,7 @@ function respondStatus(
   writeJson(res, 200, { connections: [...rows.values()] }, head)
 }
 
-/** Answer `POST /desktop-tabs/api/connections/<id>/up|down|restart|forget`. */
+/** Answer `POST /desktop-tabs/api/connections/<id>/up|down|restart|shutdown|forget`. */
 async function respondAction(
   req: IncomingMessage,
   res: ServerResponse,
@@ -300,6 +301,21 @@ async function respondAction(
     } catch (error) {
       const reason = redactToken(message(error))
       logger?.warn(`[dsh-desktop-tabs] remote '${id}' failed to restart: ${reason}`)
+      writeJson(res, 502, { id, error: reason }, false)
+    }
+    return
+  }
+  if (action === 'shutdown') {
+    if (remoteTab !== undefined) {
+      writeJson(res, 400, { id, error: `'${id}' is not an ssh or wsl connection` }, false)
+      return
+    }
+    try {
+      await connections.shutdown(id)
+      writeJson(res, 200, { id, ok: true }, false)
+    } catch (error: unknown) {
+      const reason = redactToken(message(error))
+      logger?.warn(`[dsh-desktop-tabs] remote '${id}' failed to shut down: ${reason}`)
       writeJson(res, 502, { id, error: reason }, false)
     }
     return
