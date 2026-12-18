@@ -17,7 +17,7 @@
  * `cordis.patch.yml` insert（那会 double-mount）。
  *
  * 准入：manifest 的 `engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`，接纳本仓库 pin 的
- * harness `dsh-v0.3.0-rc.3`，无需 `installNpmPlugin` 的 `exempt` 例外。
+ * harness `dsh-v0.3.0-rc.4`，无需 `installNpmPlugin` 的 `exempt` 例外。
  *
  * Target: `$DSH_HOME/profiles/<profile>`（`DSH_PLUGIN_PROFILE` 选择 profile，默认
  * `web`）。`DSH_HOME` 由桌面壳钉到 `<runtime-root>/.dsh`，显式覆盖由共享流水线
