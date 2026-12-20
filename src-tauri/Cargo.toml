@@ -2,7 +2,7 @@
 name = "dsh-gui"
 version = "0.1.0"
 description = "DeepSeek Harness desktop shell: a webview that self-hosts the deepseek-harness web UI"
-license = "Unlicense"
+license-file = "../LICENSE"
 edition = "2021"
 rust-version = "1.77"
 

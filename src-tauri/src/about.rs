@@ -124,6 +124,9 @@ fn license_name(dir: &Path) -> String {
         if text.starts_with("MIT License") {
             return "MIT License".to_string();
         }
+        if text.starts_with("MIT + NO CLAUDE License") {
+            return "MIT + NO CLAUDE License (MITNC-1.0)".to_string();
+        }
         if text.contains("unencumbered") {
             return "The Unlicense".to_string();
         }

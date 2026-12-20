@@ -31,7 +31,7 @@
     "build": "tsdown",
     "watch": "tsdown --watch"
   },
-  "license": "Unlicense",
+  "license": "SEE LICENSE IN LICENSE",
   "dependencies": {
     "ssh-config": "^5.2.1",
     "ssh2": "^1.16.0"
