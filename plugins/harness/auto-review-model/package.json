@@ -2,7 +2,7 @@
   "name": "dsh-auto-review-model",
   "version": "0.1.0",
   "description": "Route Auto review reviewer requests to a configured provider/model instead of the reviewed agent's own route",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "main": "index.js",
   "exports": {

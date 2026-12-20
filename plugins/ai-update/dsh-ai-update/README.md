@@ -75,4 +75,4 @@ client-module scan picks up the new entry.
 
 ## License
 
-Unlicense.
+MIT + NO CLAUDE License (MITNC-1.0).

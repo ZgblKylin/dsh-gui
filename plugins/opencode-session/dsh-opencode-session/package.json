@@ -28,7 +28,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsdown && node --test tests/"
   },
-  "license": "Unlicense",
+  "license": "SEE LICENSE IN LICENSE",
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
     "@deepseek-ai/dsh-llm": "^0.3.0-alpha.1",

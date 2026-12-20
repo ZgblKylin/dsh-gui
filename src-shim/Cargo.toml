@@ -2,7 +2,7 @@
 name = "dsh-gui-desktop"
 version = "0.1.0"
 description = "Console-less launcher shim that runs the dsh-gui desktop build (`npm run desktop`)"
-license = "Unlicense"
+license-file = "../LICENSE"
 edition = "2021"
 publish = false
 

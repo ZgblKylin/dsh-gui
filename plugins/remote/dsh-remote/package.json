@@ -31,7 +31,7 @@
     "build": "tsdown",
     "watch": "tsdown --watch"
   },
-  "license": "Unlicense",
+  "license": "SEE LICENSE IN LICENSE",
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
     "react": "*"

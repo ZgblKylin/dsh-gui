@@ -656,6 +656,6 @@ the dsh runtime and the plugins only.
 
 ## License
 
-This project (the dsh-gui shell) is released into the public domain under
-[The Unlicense](LICENSE). The `deepseek-harness` submodule retains its own
-license.
+This project (the dsh-gui shell) is licensed under the
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+The `deepseek-harness` submodule retains its own license.

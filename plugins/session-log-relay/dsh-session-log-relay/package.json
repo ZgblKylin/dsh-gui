@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Relay the DeepSeek session-log extension field for sessions that use a non-DeepSeek model",
-  "license": "Unlicense",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "index.js",
   "exports": {
     ".": "./index.js",

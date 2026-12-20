@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Restores the connection.requestRejection compatibility API removed in dsh 0.2.3 for plugins that fence their local routes with it",
-  "license": "Unlicense",
+  "license": "SEE LICENSE IN LICENSE",
   "main": "index.js",
   "exports": {
     ".": "./index.js",

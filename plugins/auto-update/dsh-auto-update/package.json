@@ -32,7 +32,7 @@
     "watch": "tsdown --watch",
     "test": "node --test tests/"
   },
-  "license": "Unlicense",
+  "license": "SEE LICENSE IN LICENSE",
   "peerDependencies": {
     "@deepseek-ai/cordis": "*"
   },

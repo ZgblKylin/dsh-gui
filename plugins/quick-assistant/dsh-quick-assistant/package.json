@@ -2,7 +2,7 @@
   "name": "dsh-quick-assistant",
   "version": "0.1.0",
   "description": "Global-shortcut quick assistant overlay (answer, translate, summarize, explain) for the DeepSeek Harness desktop shells",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
   "main": "lib/index.js",
