@@ -160,6 +160,13 @@ const PROFILE_INIT_TIMEOUT_MS = 120_000
  * (Visual Studio 18) turns that include into a hard `STL1011` static assert
  * unless `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` is defined, so
  * the compiler invocation gains that define; it suppresses the assert only.
+ *
+ * `packages/client/modules/src/index.ts` streams package assets with
+ * `fs.createReadStream`. Electron 44's asar layer answers ENOENT for every
+ * archived file opened that way, while `readFileSync` reads the same entry, so
+ * the package-asset route buffers the bytes with `readFileSync` instead. This
+ * is the file that serves `/plugins/<package>/assets/*`, including the empty
+ * artwork on the Plugins page.
  */
 const SOURCE_PATCHES = [
   {
@@ -372,6 +379,19 @@ const SOURCE_PATCHES = [
           "    '/nologo', '/std:c++17', '/EHsc', '/MD', '/O2', '/utf-8', '/D_WIN32_WINNT=0x0A00',",
           "    '/D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS',",
         ].join('\n'),
+      },
+    ],
+  },
+  {
+    file: 'packages/client/modules/src/index.ts',
+    replacements: [
+      {
+        before: "import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'",
+        after: "import { existsSync, readFileSync, statSync } from 'node:fs'",
+      },
+      {
+        before: "    return { status: 200, headers, ...(method === 'HEAD' ? {} : { body: createReadStream(file) }) }",
+        after: "    // Electron 44's asar fs.createReadStream answers ENOENT for archived files; readFileSync reads the same entry.\n    return { status: 200, headers, ...(method === 'HEAD' ? {} : { body: Readable.from([readFileSync(file)]) }) }",
       },
     ],
   },
@@ -1247,6 +1267,22 @@ function installDesktopPlugins(options) {
       throw new Error(`a DeepSeek Harness instance is running — quit it before installing into ${DESKTOP_PROFILE}`)
     }
     ensureDesktopProfile()
+    // The retired in-tree Auto review model override leaves a broken `link:`
+    // dependency in profiles built by older revisions; pnpm stalls on that
+    // missing target before the harness wrapper's cleanup gets a turn. Run the
+    // legacy retirement first, with the same desktop profile and carrier.
+    const legacyAutoReview = join(ROOT, 'plugins', 'harness', 'auto-review-legacy.mjs')
+    if (existsSync(legacyAutoReview)) {
+      console.log('--- legacy Auto review model override cleanup')
+      run('node', [legacyAutoReview], {
+        env: {
+          DSH_HOME: WEB_HOME,
+          DSH_PLUGIN_PROFILE: 'desktop',
+          DSH_PLUGIN_DSH_CLI: DESKTOP_CLI,
+          DSH_PLUGIN_MIN_AGE: '0',
+        },
+      })
+    }
     // The desktop profile can hold the previous build's plugin family, whose
     // declared dsh range may not cover this build. The scan reports those
     // packages without removing them: startup disables and reports a row the

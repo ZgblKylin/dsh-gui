@@ -508,6 +508,67 @@ export function removeLegacyInsertBlocks(text, mount) {
   return { text: lines.join(newline), removed }
 }
 
+/**
+ * Remove id-targeted override blocks written to a profile patch layer for a
+ * retired plugin entry.
+ *
+ * The retired plugin's installer mounted it through a bundle layer and never
+ * wrote an insert row; its settings form instead wrote a top-level override
+ * such as `- id: auto-review-model` with a `config:` block. A retired bundle
+ * stops supplying that entry, so the leftover override would warn that the
+ * entry was not found. Only a top-level block whose id matches is removed, and
+ * a block that names a different module is kept; nested rows inside
+ * `insert:` lists belong to {@link removeLegacyInsertBlocks}.
+ *
+ * @param {string} text - patch-list file content.
+ * @param {{ id: string, name: string }} override - the retired entry id and its
+ *   package name.
+ * @returns {{ text: string, removed: number }} rewritten text and match count.
+ */
+export function removeLegacyOverrideBlocks(text, override) {
+  const newline = text.includes('\r\n') ? '\r\n' : '\n'
+  const trailingNewline = /\r?\n$/.test(text)
+  const lines = text.split(/\r?\n/)
+  let removed = 0
+
+  for (let index = 0; index < lines.length;) {
+    if (!/^-[ \t]+id:/.test(lines[index])) {
+      index += 1
+      continue
+    }
+    const idMatch = /^-[ \t]+id:[ \t]*(?:'([^']*)'|"([^"]*)"|(\S+))[ \t]*$/.exec(lines[index])
+    if (idMatch === null || (idMatch[1] ?? idMatch[2] ?? idMatch[3]) !== override.id) {
+      index += 1
+      continue
+    }
+    let end = index + 1
+    while (end < lines.length && (lines[end] === '' || /^[ \t]/.test(lines[end]))) end += 1
+    const block = lines.slice(index, end)
+    const nameLine = block.slice(1).find((line) => /^[ \t]+name:/.test(line))
+    const nameMatch = nameLine === undefined
+      ? null
+      : /^[ \t]+name:[ \t]*(?:'([^']*)'|"([^"]*)"|(\S+))[ \t]*$/.exec(nameLine)
+    const presentName = nameMatch === null ? undefined : (nameMatch[1] ?? nameMatch[2] ?? nameMatch[3])
+    if (presentName !== undefined && presentName !== override.name) {
+      index = end
+      continue
+    }
+    lines.splice(index, end - index)
+    removed += 1
+  }
+
+  if (removed === 0) return { text, removed }
+  const payload = lines.filter((line) => !/^\s*(?:#.*)?$/.test(line))
+  if (payload.length === 0) {
+    while (lines.at(-1) === '') lines.pop()
+    lines.push('[]')
+    if (trailingNewline) lines.push('')
+  } else if (trailingNewline && lines.at(-1) !== '') {
+    lines.push('')
+  }
+  return { text: lines.join(newline), removed }
+}
+
 /** Remove an obsolete installer-owned manual mount from the profile patch. */
 function unmountLegacyEntry(profileDir, mount) {
   const patchPath = join(profileDir, 'cordis.patch.yml')

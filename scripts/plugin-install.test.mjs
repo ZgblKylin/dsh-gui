@@ -41,6 +41,7 @@ import {
   reinstallRequested,
   releaseAgeHours,
   removeLegacyInsertBlocks,
+  removeLegacyOverrideBlocks,
   reportIncompatiblePlugins,
   resolveInstallableSpec,
   resolveLatestSpec,
@@ -526,10 +527,58 @@ test('legacy Computer Use insert rows are removed by id and package name', () =>
   assert.doesNotMatch(text, /computer-use/)
 })
 
+test('legacy id-targeted override blocks are removed without touching unrelated content', () => {
+  const patch = [
+    '# profile patch',
+    '- insert:',
+    '    - id: browser-use',
+    "      name: '@deepseek-ai/dsh-browser-use'",
+    '- id: auto-review-model',
+    "  name: dsh-auto-review-model",
+    '  config:',
+    '    provider: opencode-go',
+    '    model: deepseek-v4.1-flash',
+    '- id: web',
+    "  name: '@deepseek-ai/dsh-web'",
+    '',
+  ].join('\n')
+  const result = removeLegacyOverrideBlocks(patch, { id: 'auto-review-model', name: 'dsh-auto-review-model' })
+  assert.equal(result.removed, 1)
+  assert.match(result.text, /# profile patch/)
+  assert.match(result.text, /id: browser-use/)
+  assert.match(result.text, /id: web/)
+  assert.doesNotMatch(result.text, /auto-review-model/)
+  assert.equal(result.text.endsWith('\n'), true)
+
+  const named = [
+    '- id: auto-review-model',
+    '  name: some-other-plugin',
+    '  config:',
+    '    enabled: false',
+    '',
+  ].join('\n')
+  assert.deepEqual(
+    removeLegacyOverrideBlocks(named, { id: 'auto-review-model', name: 'dsh-auto-review-model' }),
+    { text: named, removed: 0 },
+  )
+
+  const onlyComments = [
+    '# template comments',
+    '# stay in place',
+    '- id: auto-review-model',
+    '  config:',
+    '    enabled: false',
+    '',
+  ].join('\n')
+  const emptied = removeLegacyOverrideBlocks(onlyComments, { id: 'auto-review-model', name: 'dsh-auto-review-model' })
+  assert.equal(emptied.removed, 1)
+  assert.equal(emptied.text, '# template comments\n# stay in place\n[]\n')
+})
+
 /**
  * Write a fake dsh CLI carrier for the legacy Computer Use migration test:
  * it records `plugin --profile <p> remove <names...>` calls and removes the
- * named dependencies from the profile manifest.
+ * named dependencies and bundle selections from the profile manifest.
  * @param {string} root - temp root that also holds the carrier files.
  * @returns {{ command: string, logPath: string }} executable path and call log.
  */
@@ -549,6 +598,7 @@ function makeFakeCarrier(root) {
     "  const manifestPath = join(process.env.DSH_HOME, 'profiles', profile, 'package.json')",
     "  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))",
     '  for (const name of names) delete manifest.dependencies[name]',
+    "  if (Array.isArray(manifest.dsh?.profile?.bundles)) manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter((name) => !names.includes(name))",
     "  writeFileSync(manifestPath, JSON.stringify(manifest, undefined, 2) + '\\n')",
     '}',
     '',
@@ -599,7 +649,6 @@ test('the legacy Computer Use migration retires old rows and dependencies once',
     "  name: '@deepseek-ai/dsh-web'",
     '',
   ].join('\n'))
-
   const carrier = makeFakeCarrier(root)
   const script = fileURLToPath(new URL('../plugins/harness/cua-legacy.mjs', import.meta.url))
   const env = {
@@ -641,6 +690,85 @@ test('the legacy Computer Use migration retires old rows and dependencies once',
   const second = spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
   assert.equal(second.status, 0, second.stderr || second.stdout)
   assert.match(second.stdout, /no legacy Computer Use wrapper entries remain/)
+  assert.equal(readFileSync(carrier.logPath, 'utf8').trim().split('\n').length, 1)
+  assert.equal(readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8'), cleanedPatch)
+})
+
+test('the legacy Auto review model override migration retires the plugin once', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-gui-auto-review-legacy-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const runtimeRoot = join(root, 'runtime')
+  const pnpmShim = process.platform === 'win32'
+    ? join(runtimeRoot, '.toolchain', 'node_modules', '.bin', 'pnpm.cmd')
+    : join(runtimeRoot, '.toolchain', 'bin', 'pnpm')
+  mkdirSync(dirname(pnpmShim), { recursive: true })
+  writeFileSync(pnpmShim, '')
+
+  const dshHome = join(root, 'home')
+  const profileDir = join(dshHome, 'profiles', 'web')
+  mkdirSync(profileDir, { recursive: true })
+  writeFileSync(join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-web',
+    dependencies: {
+      'dsh-auto-review-model': 'link:D:/retired/plugins/harness/auto-review-model',
+      'dsh-browser-use': '0.3.0-rc.2',
+    },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-web-app', 'dsh-auto-review-model', 'dsh-browser-use'] } },
+  }, undefined, 2) + '\n')
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), [
+    '# profile patch',
+    '- insert:',
+    '    - id: browser-use',
+    "      name: '@deepseek-ai/dsh-browser-use'",
+    '- id: auto-review-model',
+    '  config:',
+    '    provider: opencode-go',
+    '    model: deepseek-v4.1-flash',
+    '- id: web',
+    "  name: '@deepseek-ai/dsh-web'",
+    '',
+  ].join('\n'))
+  mkdirSync(join(profileDir, 'node_modules', 'dsh-auto-review-model'), { recursive: true })
+  writeFileSync(join(profileDir, 'node_modules', 'dsh-auto-review-model', 'stale.txt'), 'stale\n')
+  mkdirSync(join(profileDir, 'node_modules', '.ignored_dsh-auto-review-model'), { recursive: true })
+
+  const carrier = makeFakeCarrier(root)
+  const script = fileURLToPath(new URL('../plugins/harness/auto-review-legacy.mjs', import.meta.url))
+  const env = {
+    ...process.env,
+    DSH_HOME: dshHome,
+    DSH_GUI_RUNTIME_ROOT: runtimeRoot,
+    DSH_PLUGIN_PROFILE: 'web',
+    DSH_PLUGIN_DSH_CLI: carrier.command,
+    DSH_PLUGIN_SKIP: '',
+    DSH_PLUGIN_FORCE_INSTALL: '',
+    CARRIER_LOG: carrier.logPath,
+  }
+
+  const first = spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
+  assert.equal(first.status, 0, first.stderr || first.stdout)
+  assert.match(first.stdout, /removed 1 legacy profile patch override\(s\) for 'auto-review-model'/)
+  assert.match(first.stdout, /removed legacy profile dependency: dsh-auto-review-model/)
+  assert.match(first.stdout, /removed node_modules entry for 'dsh-auto-review-model'/)
+  assert.match(first.stdout, /removed pnpm residue for 'dsh-auto-review-model'/)
+  assert.equal(existsSync(join(profileDir, 'node_modules', 'dsh-auto-review-model')), false)
+  assert.equal(existsSync(join(profileDir, 'node_modules', '.ignored_dsh-auto-review-model')), false)
+
+  const manifest = JSON.parse(readFileSync(join(profileDir, 'package.json'), 'utf8'))
+  assert.deepEqual(Object.keys(manifest.dependencies), ['dsh-browser-use'])
+  assert.deepEqual(manifest.dsh.profile.bundles, ['@deepseek-ai/dsh-web-app', 'dsh-browser-use'])
+  const cleanedPatch = readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8')
+  assert.match(cleanedPatch, /id: browser-use/)
+  assert.match(cleanedPatch, /id: web/)
+  assert.doesNotMatch(cleanedPatch, /auto-review-model/)
+
+  const calls = readFileSync(carrier.logPath, 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0], ['plugin', '--profile', 'web', 'remove', 'dsh-auto-review-model'])
+
+  const second = spawnSync(process.execPath, [script], { env, encoding: 'utf8' })
+  assert.equal(second.status, 0, second.stderr || second.stdout)
+  assert.match(second.stdout, /no legacy Auto review model override entries remain/)
   assert.equal(readFileSync(carrier.logPath, 'utf8').trim().split('\n').length, 1)
   assert.equal(readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8'), cleanedPatch)
 })

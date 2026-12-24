@@ -26,7 +26,7 @@ WebSocket 路由做信任围栏。宿主缺少该方法时，这些围栏在请�
 
 ## 依赖与加载
 
-- inject `connection` 与 `connection.authentication`：`admit` 读取认证提供方，
+- inject `connection` 与 `connection:authentication`：`admit` 读取认证提供方，
   未注入该子服务的上下文取不到它。
 - 包不声明 `dsh.bundle.patch`，由 wrapper 的显式 mount 行
   `connection-compat` / `dsh-connection-compat` 挂载；两个 profile 都由

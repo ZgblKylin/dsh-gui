@@ -19,7 +19,7 @@
  * decision still comes from the host's own admission path, including the
  * Host/Origin check and the session credential.
  *
- * `connection.authentication` must be injected alongside `connection`: `admit`
+ * `connection:authentication` must be injected alongside `connection`: `admit`
  * reads the authentication provider, and a context that did not inject the
  * sub-service cannot reach it.
  *
@@ -30,7 +30,7 @@
 
 export const name = 'connection-compat'
 
-export const inject = ['connection', 'connection.authentication']
+export const inject = ['connection', 'connection:authentication']
 
 /**
  * Install the bridge when the running host no longer provides the method.

@@ -477,6 +477,17 @@ function installPluginScripts(options = {}) {
     console.log('No plugin install scripts under plugins/ — nothing to build or install.')
     return
   }
+  // A retired in-tree plugin can leave a broken `link:` dependency behind;
+  // running pnpm against that profile before the link is removed stalls on the
+  // missing target. Retire it before the compatibility scan and every wrapper.
+  const legacyAutoReview = join(PLUGINS, 'harness', 'auto-review-legacy.mjs')
+  if (existsSync(legacyAutoReview)) {
+    step('Retire legacy Auto review model override install', () => {
+      run('node', [legacyAutoReview], {
+        env: { DSH_HOME: WEB_HOME, DSH_PLUGIN_MIN_AGE: '0' },
+      })
+    })
+  }
   // A harness upgrade can leave the profile with plugin versions whose declared
   // dsh range no longer covers the running release. The scan uses this runtime's
   // own evaluator and reports those packages without removing them: startup

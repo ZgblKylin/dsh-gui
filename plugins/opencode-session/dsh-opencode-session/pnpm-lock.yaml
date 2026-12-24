@@ -12,13 +12,13 @@ importers:
         specifier: '*'
         version: 4.0.4
       '@deepseek-ai/dsh-agent':
-        specifier: ^0.3.0-alpha.1
+        specifier: ^0.3.0-alpha.1 || ^0.4.0-alpha.1
         version: 0.3.0-alpha.1(eae5a89de274b88f698f8d2a38be1749)
       '@deepseek-ai/dsh-brand':
-        specifier: ^0.3.0-alpha.1
+        specifier: ^0.3.0-alpha.1 || ^0.4.0-alpha.1
         version: 0.3.0-alpha.1(@deepseek-ai/cordis@4.0.4)
       '@deepseek-ai/dsh-llm':
-        specifier: ^0.3.0-alpha.1
+        specifier: ^0.3.0-alpha.1 || ^0.4.0-alpha.1
         version: 0.3.0-alpha.1(@deepseek-ai/cordis@4.0.4)(@deepseek-ai/dsh-error@0.3.0-alpha.1(@deepseek-ai/cordis@4.0.4))
     devDependencies:
       '@types/node':
