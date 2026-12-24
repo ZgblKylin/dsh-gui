@@ -25,13 +25,13 @@
  * `@deepseek-ai/dsh`、`dsh-llm`、`dsh-client-connection`、`dsh-client-ui-conversation`、
  * `dsh-client-ui-renderer`、`dsh-client-ui-slots` 六条都是 `^0.2.0-rc.2`（等价
  * `>=0.2.0-rc.2 <0.3.0-0`，按 includePrerelease 判定），上界不接纳本仓库 pin 的
- * harness `dsh-v0.3.0-rc.3`，上游尚无覆盖 0.3 线的发布，因此本 wrapper 传
+ * harness `dsh-v0.3.0-rc.4`，上游尚无覆盖 0.3 线的发布，因此本 wrapper 传
  * `exempt` 按精确版本接受风险；例外按「精确包版本 + 精确运行时版本」生效，下一次
  * harness 升级自动失效。
  *
  * 路由围栏依赖的 `connection.requestRejection` 在 dsh 0.2.3 已被移除，本工程的
  * `plugins/connection-compat` 在同一 host 上把它按 `connection.admit()` 重新装回；
- * 0.3.0-rc.3 仍只有 `admit`，两个插件因此仍是成对依赖，卸载本插件或
+ * 0.3.0-rc.4 仍只有 `admit`，两个插件因此仍是成对依赖，卸载本插件或
  * connection-compat 都会让 `/dsh-pause` 路由失败。
  *
  * 两处声明与当前运行时的差异，均不影响加载：
@@ -59,7 +59,7 @@ await installNpmPlugin({
   packageSpec: 'dsh-pause@latest',
   exempt:
     'The current dsh-pause release declares six @deepseek-ai/dsh* peers at ^0.2.0-rc.2, '
-    + 'whose <0.3.0-0 upper bound excludes the pinned dsh-v0.3.0-rc.3 runtime, and '
+    + 'whose <0.3.0-0 upper bound excludes the pinned dsh-v0.3.0-rc.4 runtime, and '
     + 'upstream has published no release covering the 0.3 line; the exact version is '
     + 'accepted as risked until upstream widens the range. The exemption is keyed by '
     + 'exact package version and exact runtime version, so the next harness upgrade '
