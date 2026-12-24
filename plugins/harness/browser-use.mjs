@@ -19,18 +19,15 @@
  *
  * The versions are pinned to the harness revision this repository builds
  * against: `@deepseek-ai/dsh-browser-use` and the Playwright MCP provider share
- * the `0.3.0-rc.4` release and match the pinned `dsh-v0.3.0-rc.4`
+ * the `0.4.0-alpha.1` release and match the pinned `dsh-v0.4.0-alpha.1`
  * runtime. This group is the one npm wrapper set that keeps explicit versions
  * instead of tracking npm `latest`: the specs move in lockstep with the harness
  * and are rewritten by the harness upgrade flow. The admission gate compares
  * every `@deepseek-ai/dsh*` peer against the running version, so the provider's
- * exact `0.3.0-rc.4` peers admit only that runtime. The packages are
+ * exact `0.4.0-alpha.1` peers admit only that runtime. The packages are
  * prereleases, which is why the Community Market cannot carry them. In
- * `0.3.0-rc.4` the family only moves its version rows: their
- * `@deepseek-ai/cordis` peer follows the vendored Cordis to `~4.2.0`,
- * the provider's `@deepseek-ai/dsh-experimental-browser-use-runtime`
- * dependency moves in lockstep, and package names, mount rows and Config
- * schemas are unchanged.
+ * `0.4.0-alpha.1` the family moves in lockstep with the vendored Cordis and
+ * harness; package names, mount rows and Config schemas are unchanged.
  *
  * The provider launches a Chromium binary. The wrapper resolves one at
  * install time from the standard Windows locations (honoring an explicit
@@ -73,8 +70,8 @@ import { installNpmPlugin } from '../../scripts/plugin-install.mjs'
 /** Wrapper id prefix: the `plugins/<id>/` directory name, used for logs and skip checks. */
 const ID = 'browser-use'
 
-const BROWSER_USE_SPEC = '@deepseek-ai/dsh-browser-use@0.3.0-rc.4'
-const PLAYWRIGHT_MCP_SPEC = '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.3.0-rc.4'
+const BROWSER_USE_SPEC = '@deepseek-ai/dsh-browser-use@0.4.0-alpha.1'
+const PLAYWRIGHT_MCP_SPEC = '@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-alpha.1'
 
 /**
  * Resolve a Chromium-family executable for the provider's `mode: launch`.

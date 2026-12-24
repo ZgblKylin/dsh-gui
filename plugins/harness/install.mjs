@@ -10,7 +10,7 @@
  */
 
 import './cua-legacy.mjs'
+import './auto-review-legacy.mjs'
 import './browser-use.mjs'
-import './auto-review-model.mjs'
 import './cua-windows.mjs'
 import './sidechat.mjs'

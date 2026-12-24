@@ -122,10 +122,10 @@ interface ClientCtxLike {
   effect(cb: () => () => void): void
 }
 
-/** Required services (cordis fiber inject). `remote` / `remote.agentPresets`
+/** Required services (cordis fiber inject). `remote` / `remote:agentPresets`
  *  make `ctx.remote.agentPresets` available (each namespace is its own cordis
  *  service); the AI-update preset auto-selection relies on it. */
-export const inject = ['sessions', 'workspaces', 'conversation', 'uiWorkspace', 'remote', 'remote.agentPresets']
+export const inject = ['sessions', 'workspaces', 'conversation', 'uiWorkspace', 'remote', 'remote:agentPresets']
 
 /** Stable cordis plugin name. */
 export const name = 'dsh-ai-update'

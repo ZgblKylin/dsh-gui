@@ -1,16 +1,15 @@
 # plugins/harness
 
-dsh 工程官方插件组：把 `@deepseek-ai/dsh-*` 官方实验插件统一在一个 wrapper 里管理。installer 平铺；`skills/` 与 `auto-review-model/` 包目录是仅有的子目录。`install.mjs` 是流水线入口，按顺序加载目录里的各插件 installer，`skills/` 存放 WSL 专用 skill 模板、由 `wsl-workarounds.mjs` 安装。本 wrapper 安装 Browser Use（Playwright MCP）、侧栏对话（`/side`，官方实验插件）与 Auto review 模型覆盖（本仓库自研的 in-tree 包）三组插件，并在安装/构建时用 `cua-legacy.mjs` 清理 rc.2 之前旧 Computer Use wrapper 留在 profile 里的两个旧 npm 依赖与两段手工 insert（所有平台），再把 Windows 上的内置 Computer Use 开关写进 profile（`ui-cua.enabled: true`）；Computer Use 本体与它的原生 helper 都不由本仓库安装（见下文「Computer Use」）。Agent Teams 已内置在 web-app 组合中，旧的可选 bundle 已退役；Auto review 本体仍是随 dsh 安装提供的官方可选 bundle，由插件页开关直接管理，本 wrapper 不安装它。本 wrapper 不派生任何 preset。
+dsh 工程官方插件组：把 `@deepseek-ai/dsh-*` 官方实验插件统一在一个 wrapper 里管理。installer 平铺，`skills/` 是唯一子目录。`install.mjs` 是流水线入口，按顺序加载目录里的各插件 installer，`skills/` 存放 WSL 专用 skill 模板、由 `wsl-workarounds.mjs` 安装。本 wrapper 安装 Browser Use（Playwright MCP）与侧栏对话（`/side`，官方实验插件）两组插件，并在安装/构建时用 `cua-legacy.mjs` 清理 rc.2 之前旧 Computer Use wrapper 留在 profile 里的两个旧 npm 依赖与两段手工 insert（所有平台），用 `auto-review-legacy.mjs` 清理旧版自研 `dsh-auto-review-model` 模型覆盖插件留下的依赖、bundle 选择与 profile patch 覆盖（`dsh-v0.4.0-alpha.1` 起官方 Auto review 自带审查模型选择），再把 Windows 上的内置 Computer Use 开关写进 profile（`ui-cua.enabled: true`）；Computer Use 本体与它的原生 helper 都不由本仓库安装（见下文「Computer Use」）。Agent Teams 已内置在 web-app 组合中，旧的可选 bundle 已退役；Auto review 本体仍是随 dsh 安装提供的官方可选 bundle，由插件页开关直接管理，本 wrapper 不安装它。本 wrapper 不派生任何 preset。
 
 | 文件 | 插件 | 说明 |
 | --- | --- | --- |
 | `install.mjs` | — | 流水线入口，依次加载所有平铺 installer |
 | `cua-legacy.mjs` | Computer Use 旧安装迁移 | 从 rc.2 之前的 profile 自动清除旧 wrapper 的两段手工 insert 与两个直接依赖（`@deepseek-ai/dsh-computer-use` / `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native`），通过 `dsh plugin remove` 让 pnpm 一并清掉被提升的旧包与 lockfile；所有平台执行、幂等 |
+| `auto-review-legacy.mjs` | Auto review 模型覆盖旧安装迁移 | 从旧 profile 自动清除已退役 `dsh-auto-review-model` 的依赖、`dsh.profile.bundles` 选择、旧手工 insert 与 `- id: auto-review-model` 覆盖块，通过 `dsh plugin remove` 让 pnpm 一并清掉链接与 lockfile 条目；所有平台执行、幂等 |
 | `browser-use.mjs` | Browser Use (Playwright MCP) | 独占浏览器提供方注册服务 + Playwright MCP 提供方 |
 | `sidechat.mjs` | Side conversations（侧栏对话） | 官方实验插件：`/side` 从当前对话最后一个已完成回合分支出侧栏对话 |
 | `cua-windows.mjs` | Computer Use（Windows） | 把内置 Computer Use 的 `ui-cua` 行设为 `enabled: true`，迁移已退役的 `@deepseek-ai/dsh-cua-bundle` 选择，并移除本仓库早先写入的 `cua-windows` 行 `helperPath` 覆盖（官方 npm 包自 `0.2.3-alpha.4` 起自带 helper）；非 Windows 平台跳过 |
-| `auto-review-model.mjs` | Auto review 模型覆盖 | in-tree 包 `auto-review-model/` 的安装入口，把审查请求改派到配置的 provider/model |
-| `auto-review-model/` | Auto review 模型覆盖 | 零依赖 ESM Host 半（`index.js`，含 Schemastery `Config`）、`src/client/` 插件信息页卡片、构建产物 `lib/client.js`、README 与 `tests/` |
 | `wsl-workarounds.mjs` | — | WSL 专用 skill 与 AGENTS.md 小节的安装逻辑，由 `scripts/dsh-gui.mjs` 在全局模板安装后调用 |
 | `skills/` | — | WSL skill 模板：`wsl-edge-browser-use`、`wsl-computer-use`，以及一次性安装 skill `wsl-xvfb-service` |
 
@@ -41,7 +40,7 @@ Agent Teams 由 web-app 组合内置（自 `dsh-v0.2.2-rc.3` 起）：`deepseek-
 ### 用途
 
 每次原生工具调用、以及每个已开始的 PTC `tools.*` inner call 在 body 执行前，都由
-与当前 agent 相同的 provider/model 发起一次额外的 review 请求。审查通过后调用按
+审查模型发起一次额外的 review 请求（默认跟随主模型，可在「插件 → 自动授权审查 → 设置」中选择其他模型或推理等级）。审查通过后调用按
 Full access 执行（复用未改变的 `danger-full-access + never` 旋钮），拒绝则 body
 绝不执行。外层 `run_code` transport 与 PTC 程序内直接 Node 效果不在审查范围内。
 
@@ -55,26 +54,9 @@ Full access 执行（复用未改变的 `danger-full-access + never` 旋钮）�
 `deepseek-harness/packages/experimental/auto-review/README.zh.md` 与设计文档
 `deepseek-harness/.agents/notes/implemented/feature/2026-08-28-auto-review.zh.md`。
 
-## Auto review 模型覆盖
+### 审查模型选择
 
-`auto-review-model` 是可选覆盖层，区别于「Auto review 开关」：开关决定是否启用逐调用审查，本插件决定审查请求由哪个 provider/model 执行。两者独立装卸，单独装本插件不会启用审查。
-
-Auto review 本体从被审 agent 的最新请求头取 provider 与 model，没有 reviewer 模型配置项。本插件在 `llm/stream` waterfall 的链首识别 `purpose: 'auto-review'` 的请求，构造替换请求重新派发，因此只影响审查调用。
-
-- 安装：`auto-review-model.mjs` 把 in-tree 包 `auto-review-model/` 以 `link:` 装进 profile。包声明 `dsh.bundle.patch`，由 bundle 层自挂载 entry `auto-review-model`，不写手工 insert。Desktop 应用用的是 `desktop` profile，而该 profile 由 Electron 应用独占管理：只能关闭应用后用应用自带的 CLI 安装，或走 `npm run build:desktop`；不要手动设 `DSH_PLUGIN_PROFILE=desktop` 运行 installer（会被拒绝，并在失败前改写该 profile 的 pnpm `storeDir`）。
-- 配置：包内 `cordis.patch.yml` 的 `config` 块给出 `enabled`、`provider`、`model` 与可选的 `reasoningEffort`；`provider` 与 `model` 必须成对。未配置或 `enabled: false` 时直接放行，审查沿用 agent 当前模型；监听始终注册，字段是 volatile 引用，界面保存由下一次审查读取新值。
-- 界面：重启后在插件页打开该包详情，`plugins.bundle.config` 卡片提供开关与 provider/model 下拉（目录来自 `ctx.remote.models.catalog()`；`0.2.3-alpha.3` 及更早是 `ctx.remote.session.modelCatalog()`，两种 Remote 命名空间的迁移见 [auto-review-model/README.md](auto-review-model/README.md) 的升级检查清单第 5 条），保存即时生效并写入 profile 的 Cordis patch；包内置的 client 半由 `pnpm --dir plugins/harness/auto-review-model run build` 产出 `lib/client.js`。
-- 用法、成本与边界见 [auto-review-model/README.md](auto-review-model/README.md)。
-
-本插件依赖三条 harness 内部约定（Host 半的改派链），外加一条客户端目录 Remote，升级 harness 后必须复核：
-
-1. auto-review 仍以 `purpose: 'auto-review'` 标记审查请求。
-2. `llm/stream` 仍是 waterfall，listener 不调用 `next()` 即短路整条链。
-3. provider 解析仍发生在 waterfall 之后。
-4. 客户端仍能通过 `ctx.remote.models.catalog()` 拿到模型目录
-   （`0.2.3-alpha.3` 及更早是 `ctx.remote.session.modelCatalog()`）。
-
-可执行命令与判据见 [auto-review-model/README.md 的「Harness 升级检查清单」](auto-review-model/README.md#harness-升级检查清单)，其中第 4 条给出上游补齐 reviewer 模型配置后的退役判据。
+自 `dsh-v0.4.0-alpha.1` 起，Auto review 通过官方 `auxiliary-model` 的 `auto-review` 槽位解析审查模型：默认跟随主模型，也可在「插件 → 自动授权审查 → 设置」中指定提供方、模型与推理等级（偏好行为 `auxiliary-model-auto-review`，见 `deepseek-harness/packages/llm/auxiliary-model/README.zh.md`）。本仓库原先自研的 `dsh-auto-review-model` 改派插件因此退役并删除。旧 profile 中残留的依赖、bundle 选择与 `cordis.patch.yml` 里的 `- id: auto-review-model` 覆盖由 `auto-review-legacy.mjs` 在下次安装/构建时自动清理，无需手工操作。
 
 ## Browser Use (Playwright MCP)
 
@@ -91,13 +73,13 @@ Auto review 本体从被审 agent 的最新请求头取 provider 与 model，没
 
 | 项 | 位置 | 说明 |
 | --- | --- | --- |
-| `@deepseek-ai/dsh-browser-use@0.3.0-rc.2` | web profile | 独占具名浏览器提供方注册服务（`ctx.browserUse`），一次只允许激活一个提供方 |
-| `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.3.0-rc.2` | web profile | 通过 `@playwright/mcp` 的逐 Session Chromium 浏览器工具（工具名 `mcp__playwright-mcp__<tool>`） |
+| `@deepseek-ai/dsh-browser-use@0.4.0-alpha.1` | web profile | 独占具名浏览器提供方注册服务（`ctx.browserUse`），一次只允许激活一个提供方 |
+| `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-alpha.1` | web profile | 通过 `@playwright/mcp` 的逐 Session Chromium 浏览器工具（工具名 `mcp__playwright-mcp__<tool>`） |
 
-两个包都精确 pin `0.3.0-rc.2`，与本仓库 pinned 的 `dsh-v0.3.0-rc.2` 运行时
-配套（Playwright MCP 提供方的 `@deepseek-ai/dsh*` peer 全部指向 `0.3.0-rc.2`）。
+两个包都精确 pin `0.4.0-alpha.1`，与本仓库 pinned 的 `dsh-v0.4.0-alpha.1` 运行时
+配套（Playwright MCP 提供方的 `@deepseek-ai/dsh*` peer 全部指向 `0.4.0-alpha.1`）。
 **这个 pin 必须随 harness 同批移动**：准入闸门拿运行中的 dsh 版本逐条比对每个
-`@deepseek-ai/dsh*` peer，peer 指向更早运行时的包会被 0.3.0-rc.2 的准入闸门拒绝。
+`@deepseek-ai/dsh*` peer，peer 指向更早运行时的包会被 0.4.0-alpha.1 的准入闸门拒绝。
 dsh 家族实验包的 npm `latest` dist-tag 落后于已发布的 prerelease，不能通过
 `@latest` 或范围解析。均为 prerelease，进不了 Community Market。核心服务先装：
 提供方 inject `browserUse`。
@@ -242,9 +224,9 @@ node plugins/harness/cua-windows.mjs
 
 | 项 | 位置 | 说明 |
 | --- | --- | --- |
-| `@deepseek-ai/dsh-client-ui-sidechat@0.3.0-rc.2` | web / desktop profile | `/side` 命令、`sidechat` 资源提供者与右侧栏 tab 类型；Host 半提供 `sidechat.fork` / `sidechat.archiveUnused` Remote 与 `sideConversations` 投影，向来源会话追加一条 `plugin:client-ui-sidechat/forked` 记录 |
+| `@deepseek-ai/dsh-client-ui-sidechat@0.4.0-alpha.1` | web / desktop profile | `/side` 命令、`sidechat` 资源提供者与右侧栏 tab 类型；Host 半提供 `sidechat.fork` / `sidechat.archiveUnused` Remote 与 `sideConversations` 投影，向来源会话追加一条 `plugin:client-ui-sidechat/forked` 记录 |
 
-精确 pin `0.3.0-rc.2`，与 pinned 的 `dsh-v0.3.0-rc.2` 运行时配套；pin 随 harness 升级流程同批改写。
+精确 pin `0.4.0-alpha.1`，与 pinned 的 `dsh-v0.4.0-alpha.1` 运行时配套；pin 随 harness 升级流程同批改写。
 
 侧栏对话包含右侧栏开始页的「侧边对话」入口卡片、消息选区悬浮胶囊里的「侧边对话」操作、`sidechat.new` 快捷键（Windows 为 `Ctrl + Alt + S`）与未产生任何消息就关闭 tab 时的静默归档。bundle patch 与 `ui-sidechat` 行未变，本 wrapper 除 pin 外无需改动。
 
@@ -288,11 +270,8 @@ npm run install:plugins        # 或 npm run build
   角标的 `Auto review`，在确认对话框中勾选「我已了解这些风险，并愿意继续」后点
   「启用 Auto review」；直接键入 `/permission auto` 也构成明确同意。通用设置行与新
   会话默认值都不提供 Auto。
-- **Auto review 模型覆盖**：安装后即随组合挂载（无二次开关）。推荐在
-  `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 用顶层 `- id: auto-review-model`
-  覆盖 `config`，不动仓库源码；也可直接改包内
-  `plugins/harness/auto-review-model/cordis.patch.yml` 的 `config`，bundle patch 在
-  下次启动读取。未配置 `provider` 与 `model` 时它不介入，审查仍用 agent 当前模型。
+- **Auto review 审查模型**：随官方 Auto review 内置，默认跟随主模型；在插件页
+  「自动授权审查」的设置中选择其他提供方、模型与推理等级。
 - **Browser Use (Playwright MCP)**：安装后即随组合挂载（无二次开关），重启后工具以
   `mcp__playwright-mcp__<tool>` 出现；是否对模型可见还取决于工具目录装配与模型
   路由是否支持图片输入。
@@ -314,10 +293,9 @@ npm run install:plugins        # 或 npm run build
   额外产生一次模型请求并增加延迟，模型分类可能误放行或误拒绝；不提供豁免、缓存
   grant、人工 fallback、可配置策略或重试。关闭开关并重启后，存活的 Auto 会话被迁移
   到 Full access；重新开启只恢复选项，不把存活会话切回 Auto。
-- **Auto review 模型覆盖依赖 harness 内部约定**：审查请求的 purpose 标签、`llm/stream`
-  waterfall 的短路语义，以及 provider 在 waterfall 之后解析。升级 harness 后按
-  [auto-review-model/README.md](auto-review-model/README.md#harness-升级检查清单)
-  复核；改动任一约定都会让改派失效或静默退回 agent 自身模型。
+- **旧 Auto review 模型覆盖已退役**：`dsh-auto-review-model` 不再是本仓库插件；
+  旧 profile 的残留由 `auto-review-legacy.mjs` 自动清理，清理后审查模型由官方
+  `auxiliary-model-auto-review` 偏好决定。
 - **侧栏对话的 tab 是窗口本地的**：打开的子对话属于当前窗口保存的右侧栏布局，连接
   同一 Host 的另一个窗口不显示；关闭 tab 后左侧栏没有重新打开的入口，Session 与历史
   仍在磁盘上。
@@ -328,11 +306,10 @@ npm run install:plugins        # 或 npm run build
 `dsh.profile.bundles` 移除，该层在下次启动时不再加载。Agent Teams 没有开关（已内置）；
 profile 里若还留着退役的 `@deepseek-ai/dsh-experimental-agent-team-profile` 条目，直接从 `dsh.profile.bundles` 删除即可。本 wrapper 不向 patch 层写入 preset 声明，因此没有额外的清理步骤。
 
-Auto review 模型覆盖是 in-tree 包，从 profile 卸载后 bundle 层随之消失：
-
-```powershell
-dsh plugin --profile web remove dsh-auto-review-model
-```
+旧版自研 `dsh-auto-review-model` 模型覆盖插件已从本仓库删除。旧 profile 若仍有它的
+依赖、bundle 选择、node_modules 链接或 `cordis.patch.yml` 覆盖，`auto-review-legacy.mjs`
+会在下次 `npm run install:plugins` / `npm run build` / desktop 插件安装时自动删除；
+不再需要手动 `dsh plugin --profile web remove dsh-auto-review-model`。
 
 侧栏对话从 profile 卸载：
 
@@ -379,5 +356,5 @@ dsh plugin --profile web remove @deepseek-ai/dsh-experimental-computer-use-cua-d
 - 幂等：重复执行结果一致（npm 安装由 `dsh plugin add` 去重）；profile 已按精确版本
   装好且挂载完整时，`installNpmPlugin` 直接跳过该包的安装，`npm run rebuild` /
   `DSH_PLUGIN_REBUILD=1` 可强制重装。
-- 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与侧栏对话的 npm 包经 `installNpmPlugin` 安装；`cua-legacy.mjs` 只做旧 Computer Use 安装迁移（按 id + 包名删除两段 insert，并用 `dsh plugin remove` 清除两个旧直接依赖，通过 `removeProfileDependencies` 共用 profile/CLI carrier 选择）；Computer Use 是 web-app bundle 的内置部分，`cua-windows.mjs` 只打开 `ui-cua` 开关、迁移旧 bundle 选择并清理旧的 helper 覆盖；`auto-review-model` 走 `installPlugin`（in-tree 包、无 build 脚本），每个 installer 也可单独运行。Browser Use 是唯一用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），写入两行 insert（提供方行带 `config`）。`auto-review-model` 与侧栏对话都声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此对 cua-legacy、browser-use、cua-windows 与 sidechat 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
-- Browser Use 与侧栏对话的 npm 包都不传 `exempt`：Browser Use 的 `@deepseek-ai/dsh*` peer 被 0.3.0-rc.2 的准入闸门接受，侧栏对话自 `0.2.3-alpha.4` 起声明的四条 `@deepseek-ai/dsh*` peer 随 harness 指向 `0.3.0-rc.2`，同样被闸门接受；例外只用于上游尚未适配当前运行时的包（见 `plugins/README.md`）。`auto-review-model` 是 in-tree 包，没有 peer 声明，不进入准入闸门。
+- 依赖 `scripts/plugin-install.mjs` 的共享流水线：Browser Use 与侧栏对话的 npm 包经 `installNpmPlugin` 安装；`cua-legacy.mjs` 只做旧 Computer Use 安装迁移（按 id + 包名删除两段 insert，并用 `dsh plugin remove` 清除两个旧直接依赖，通过 `removeProfileDependencies` 共用 profile/CLI carrier 选择）；`auto-review-legacy.mjs` 用同一机制清除旧 Auto review 模型覆盖插件的依赖、bundle 选择与 profile patch 块，并移除残留的 node_modules 链接/`.ignored_dsh-auto-review-model` 目录；`scripts/dsh-gui.mjs` 与 `scripts/desktop.mjs` 还会在兼容性扫描和其余 wrapper 之前先执行它，避免旧 `link:` 依赖指向已删除目录时拖住第一次 pnpm 操作。Computer Use 是 web-app bundle 的内置部分，`cua-windows.mjs` 只打开 `ui-cua` 开关、迁移旧 bundle 选择并清理旧的 helper 覆盖；每个 installer 也可单独运行。Browser Use 是唯一用显式 `mount` 的 wrapper（服务/提供方均为普通 npm 依赖、不声明 `dsh.bundle.patch`），写入两行 insert（提供方行带 `config`）。侧栏对话声明 `dsh.bundle.patch`，由 bundle 层自挂载，不写手工 insert。Auto review 本体不经过共享流水线：它是 dsh 安装随附的官方可选 bundle，只由插件页开关写入 `dsh.profile.bundles`；Agent Teams 已由 web-app 组合内置，不需要安装。`DSH_PLUGIN_SKIP=<wrapper id>` 因此对 cua-legacy、auto-review-legacy、browser-use、cua-windows 与 sidechat 生效；`DSH_PLUGIN_FORCE_INSTALL=1` 反过来强制安装。
+- Browser Use 与侧栏对话的 npm 包都不传 `exempt`：两个 Browser Use 包与侧栏对话包随 harness 固定为 `0.4.0-alpha.1`，其 `@deepseek-ai/dsh*` peer 被 `dsh-v0.4.0-alpha.1` 的准入闸门接受；例外只用于上游尚未适配当前运行时的包（见 `plugins/README.md`）。
