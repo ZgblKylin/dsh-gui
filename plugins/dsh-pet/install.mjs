@@ -5,8 +5,8 @@
 //   registry 的 latest 精确版本并安装该版本，已装同一版本时跳过；上游发布新版本后
 //   重跑本脚本即可升级，仓库内不维护版本号。与其它 npm 型 wrapper 同一通道。
 //
-// 兼容性：当前 0.4.14 发布的 9 条 `@deepseek-ai/dsh*` peer 都是无上界的
-//   `>=0.2.0-rc.1`，接纳本仓库 pin 的 harness `dsh-v0.4.0-alpha.1`，无需
+// 兼容性：当前 0.4.14 发布的 8 条 `@deepseek-ai/dsh*` peer 都是无上界的
+//   `>=0.2.0-rc.1`，接纳本仓库 pin 的 harness `dsh-v0.4.0-rc.1`，无需
 //   `exempt` 例外。host 半 inject 为
 //   `webServer / agentDefaultModel / credentials / llm / commands / connection`：其中
 //   `agentDefaultModel` 由本仓库 pin 的 base bundle

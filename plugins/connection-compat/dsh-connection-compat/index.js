@@ -3,7 +3,7 @@
  *
  * dsh 0.2.2-rc.5 provided the method on `@deepseek-ai/dsh-client-connection`;
  * 0.2.3 dropped it and keeps only `admit(request)`, whose result carries
- * `{ peer }` on success and `{ rejection: 401 | 403 }` otherwise. The removed
+ * `{ peer }` on success and `{ rejection: 401 | 403 | 503 }` otherwise. The removed
  * method was a one-line delegation to that result:
  *
  *     requestRejection(request) {

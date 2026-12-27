@@ -12,7 +12,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 
 import { ROOT, WEB_HOME } from './toolchain.mjs'
-import { desktopAppEnvironment } from './desktop.mjs'
+import { desktopAppEnvironment, desktopRunningAt } from './desktop.mjs'
 
 /** Variables a parent DSH runtime exports for its own host process. */
 const HOST_VARIABLES = [
@@ -53,4 +53,16 @@ test('an explicit module path wins over the default', () => {
 test('keeps the caller environment otherwise', () => {
   const env = desktopAppEnvironment({ PATH: 'C:\\Windows', HTTPS_PROXY: 'http://127.0.0.1:1080' })
   assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:1080')
+})
+
+test('matches only the desktop executable of this runtime root', () => {
+  const own = 'C:\\repo\\.staging\\desktop\\DeepSeek Harness.exe'
+  const other = 'C:\\repo\\desktop\\DeepSeek Harness.exe'
+  assert.equal(desktopRunningAt(`${other}\r\n`, own), false)
+  assert.equal(desktopRunningAt(`${other}\r\n${own}\r\n`, own), true)
+})
+
+test('normalizes executable path case and separators', () => {
+  const own = 'C:\\repo\\.staging\\desktop\\DeepSeek Harness.exe'
+  assert.equal(desktopRunningAt('c:/repo/.staging/desktop/DeepSeek Harness.exe\n', own), true)
 })

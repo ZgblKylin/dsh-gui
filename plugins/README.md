@@ -115,20 +115,23 @@ with `dsh plugin allow-version <spec> --dsh-version <runtime> --accept-risk`,
 which writes the accepted risk into the profile's `compatibility.json`. The
 exemption is keyed by exact package version and exact runtime version, so the
 next harness change invalidates it instead of carrying the accepted risk
-forward. On the pinned `dsh-v0.4.0-alpha.1` runtime seven wrappers pass `exempt`,
-because their current upstream releases still stop short of the 0.4 line: the
-two `deep-whale` skins (`@deepseek-ai/dsh >=0.3.0-rc.2 <0.3.1-0`), `dsh-pause`
-(six `^0.3.0-rc.1` peers), `dsh-you-should-know` (five `>=0.2.0-rc.2 <0.3.0-0` peers),
-`commandcode-provider` (`engines.dsh >=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0`),
-`dsh-opencode-go` (`engines.dsh >=0.3.0-rc.1 <0.4.0-0`), `skill-mcp-center`
-(`@deepseek-ai/dsh*` peers `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0`), and
-`plugin-market` (`dshmarket@1.88.8` while 1.88.10 is inside the release-age
-window; the newer peer disjunction includes `^0.4.0-alpha.1`). Their exact
-versions are accepted until upstream widens the ranges. No other
-wrapper passes `exempt`: `ds-harness-remote`, `dsh-pet` (nine unbounded
-`>=0.2.0-rc.1` peers), the three
+forward. On the pinned `dsh-v0.4.0-rc.1` runtime three wrappers pass `exempt`,
+because the release-age window still selects releases whose declared ranges stop
+short of 0.4: `dsh-pause` (six `^0.3.0-rc.1` peers on selected 0.1.11; latest
+0.1.12 uses `^0.4.0-rc.1` but is inside the window), `dsh-you-should-know` (five
+`>=0.2.0-rc.2 <0.3.0-0` peers on 0.1.0), and `skill-mcp-center`
+(`@deepseek-ai/dsh*` peers `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0` on
+selected 0.8.4; latest 0.8.5 adds 0.4 admission but is inside the window). Their
+exact versions are accepted until the newer releases leave the window or
+upstream widens the ranges. No other wrapper passes `exempt`: `dshmarket`
+(selected 1.89.0, `engines.dsh >=0.1.0-rc.7`), the two `deep-whale` skins
+(selected 0.4.0-alpha.1, peer `>=0.4.0-alpha.1 <0.4.1-0`), `commandcode-provider`
+(0.21.6, `engines.dsh` includes `>=0.4.0-alpha.1 <0.4.1-0`; its enumerated dsh
+peers still end at alpha.1), `dsh-opencode-go` (selected 0.7.12, `engines.dsh`
+includes `>=0.4.0-alpha.1 <0.5.0-0`; latest 0.7.14 is also admitted),
+`ds-harness-remote`, `dsh-pet`, the three
 `@linxin666` packages and the official provider / sidechat family pinned to
-`0.4.0-alpha.1` are admitted by their own declared ranges. A plugin whose newest release drops that admission
+`0.4.0-rc.1` are admitted by their own declared ranges. A plugin whose newest release drops that admission
 fails the build with its package name — mask it with `DSH_PLUGIN_SKIP` or pass
 `exempt` for that exact version until upstream widens the range.
 
@@ -209,8 +212,8 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
 `plugins/harness/` 是例外：它安装的官方 `@deepseek-ai/dsh*` 包按当前 harness 版本固定精确 spec，随 harness 升级流程整批改写（见 `harness/README.md`）；包上带 `exempt` 的 wrapper 仍按精确版本解析并接受准入例外。
 本仓库的更新面板（外壳与 desktop 插件两个入口）扫描这些脚本：精确版本行对比脚本 pin 与 registry 最新版本，`@latest` 行对比**当前 profile 已安装版本**与 registry 中**窗口内可安装的最新版本**；「更新」对精确版本行改写 pin 后重跑脚本，对 `@latest` 行直接重跑脚本，不需要改代码（行模型见 `docs/dsh-gui/update-check.md`）。
 
-- [dshmarket](https://github.com/dsh-market/dsh-market) npm包（跟踪 `dshmarket@latest`；1.88.10 的 `@deepseek-ai/dsh-settings` peer 已加入 `^0.4.0-alpha.1`，但仍在 24 小时 release-age 窗口内，构建实际选择 1.88.8；1.88.8 的 peer 析取只到 `^0.3.0-alpha.1`，不接纳 pinned 的 `0.4.0-alpha.1`，wrapper 因此传 `exempt` 按精确版本接受风险，待窗口放行 1.88.10 后可删；1.70.0 起 peer 检查按 `includePrerelease` 执行）
-- [dsh-deep-whale](https://github.com/Small-tailqwq/dsh-deep-whale) npm包（两套皮肤 maid-atelier、orca-link 与常驻 skin-manager 各自跟踪 `latest`；`@smalltailqwq/dsh-client-ui-skin-*` 三包按上游 INSTALL.md 顺序安装。皮肤（0.3.0-rc.2）的 peer 为 `@deepseek-ai/dsh >=0.3.0-rc.2 <0.3.1-0`，上界不接纳 pinned 的 `0.4.0-alpha.1`，上游尚无覆盖 0.4 线的发布，wrapper 因此给两个皮肤传 `exempt`、按精确版本接受风险，其 `skin.json` 记 `dshCompatibility`（仅「验证于」展示，不参与准入判定）；manager 的 `>=0.2.3-alpha.2` 无上界，自行满足 `0.4.0-alpha.1` 的准入闸门，无需 `exempt`；wrapper 并清理旧 `@dsh-external/*` 占位 scope 的残留键）
+- [dshmarket](https://github.com/dsh-market/dsh-market) npm包（跟踪 `dshmarket@latest`；窗口选中的 1.89.0 与 registry latest 1.89.1 均以 `engines.dsh >=0.1.0-rc.7` 接纳 pinned 的 `0.4.0-rc.1`；1.89.0 的 `@deepseek-ai/dsh-settings` peer 析取也包含 `^0.4.0-alpha.1`，因此无需 `exempt`；1.70.0 起 peer 检查按 `includePrerelease` 执行）
+- [dsh-deep-whale](https://github.com/Small-tailqwq/dsh-deep-whale) npm包（两套皮肤 maid-atelier、orca-link 与常驻 skin-manager 各自跟踪 `latest`；`@smalltailqwq/dsh-client-ui-skin-*` 三包按上游 INSTALL.md 顺序安装。当前窗口选中的两套皮肤与 manager 均为 0.4.0-alpha.1（registry latest 0.4.0-rc.1 也接纳）；皮肤 peer `@deepseek-ai/dsh >=0.4.0-alpha.1 <0.4.1-0`，manager 的 `>=0.2.3-alpha.2` 无上界，三包都由自身声明接纳 pinned 的 `0.4.0-rc.1`，无需 `exempt`。其 `skin.json` 记 `dshCompatibility`（仅「验证于」展示，不参与准入判定）；wrapper 并清理旧 `@dsh-external/*` 占位 scope 的残留键）
 - [dsh-web-ui](https://github.com/zhu1090093659/dsh-web-ui) 安装部分内容，见下方列表（三个包各自跟踪 `latest`）
   - [@linxin666/dsh-client-ui-web-ui-settings](https://www.npmjs.com/package/@linxin666/dsh-client-ui-web-ui-settings) npm包
   - [@linxin666/dsh-client-ui-skill-explorer](https://www.npmjs.com/package/@linxin666/dsh-client-ui-skill-explorer) npm包
@@ -223,16 +226,16 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
 - harness（dsh 工程官方插件组，平铺脚本见 [harness/README.md](harness/README.md)）：
   - Agent Teams（已内置）：`dsh-v0.3.0-rc.2` 的 web-app bundle 内置 `ui-agent-team` 行（`@deepseek-ai/dsh-client-ui-agent-team`）；旧的 `@deepseek-ai/dsh-experimental-agent-team-profile` 已列入 harness 的 `RETIRED_BUNDLES`（`dsh-v0.2.2-rc.1` 时即如此），profile 里若还保留该条目，启动时会被跳过并打印告警，可直接删除；本 wrapper 既不安装它也不派生 preset。
   - Auto review（无本地包，官方可选 bundle）：`@deepseek-ai/dsh-experimental-auto-review` 随 dsh 安装提供并列入 harness 的 `OPTIONAL_BUNDLES`，由插件页「自动授权审查」开关写入 `dsh.profile.bundles`，本 wrapper 不安装它；自 `0.4.0-alpha.1` 起审查模型由官方 `auxiliary-model-auto-review` 偏好选择（默认主模型），原先的自研 `dsh-auto-review-model` 已删除，旧 profile 残留由 `auto-review-legacy.mjs` 自动清理
-  - Browser Use / Playwright MCP（无本地包）npm包 ×2：`@deepseek-ai/dsh-browser-use@0.4.0-alpha.1`（独占浏览器提供方注册服务）与 `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-alpha.1`（逐 Session Chromium 工具）；两包均不声明 `dsh.bundle.patch`，按普通依赖安装并由 wrapper 显式挂载两行 insert（提供方行带 `config: mode launch/headless`，Chromium 路径安装时探测）。默认安装：`mode: launch` 下每个存活 Session 各持一份浏览器客户端
-  - 侧栏对话（无本地包，官方实验插件）npm包：`@deepseek-ai/dsh-client-ui-sidechat@0.4.0-alpha.1`（注册 `/side` 命令、`sidechat` 资源提供者与右侧栏 tab；自 `0.2.3-alpha.4` 起 Host 半不再是惰性条目：分叉由 `sidechat.fork` Remote 完成，`sideConversations` 投影与来源会话的 `plugin:client-ui-sidechat/forked` 记录让来源会话面板列出侧栏对话；该包包含右侧栏开始页入口卡片、消息选区悬浮胶囊的「侧边对话」操作、`sidechat.new` 快捷键与 `sidechat.archiveUnused` 静默归档，bundle patch 与 `ui-sidechat` 行未变；包声明 `dsh.bundle.patch`，由 bundle 层在 Web 各层之后插入 `ui-sidechat` 行，wrapper 不写手工 insert；默认 profile 不含它，靠本 wrapper 安装；从最后一个已完成回合分支，子对话记 `origin: 'side'`、左侧栏不列出）
+  - Browser Use / Playwright MCP（无本地包）npm包 ×2：`@deepseek-ai/dsh-browser-use@0.4.0-rc.1`（独占浏览器提供方注册服务）与 `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-rc.1`（逐 Session Chromium 工具）；两包均不声明 `dsh.bundle.patch`，按普通依赖安装并由 wrapper 显式挂载两行 insert（提供方行带 `config: mode launch/headless`，Chromium 路径安装时探测）。默认安装：`mode: launch` 下每个存活 Session 各持一份浏览器客户端
+  - 侧栏对话（无本地包，官方实验插件）npm包：`@deepseek-ai/dsh-client-ui-sidechat@0.4.0-rc.1`（注册 `/side` 命令、`sidechat` 资源提供者与右侧栏 tab；自 `0.2.3-alpha.4` 起 Host 半不再是惰性条目：分叉由 `sidechat.fork` Remote 完成，`sideConversations` 投影与来源会话的 `plugin:client-ui-sidechat/forked` 记录让来源会话面板列出侧栏对话；该包包含右侧栏开始页入口卡片、消息选区悬浮胶囊的「侧边对话」操作、`sidechat.new` 快捷键与 `sidechat.archiveUnused` 静默归档，bundle patch 与 `ui-sidechat` 行未变；包声明 `dsh.bundle.patch`，由 bundle 层在 Web 各层之后插入 `ui-sidechat` 行，wrapper 不写手工 insert；默认 profile 不含它，靠本 wrapper 安装；从最后一个已完成回合分支，子对话记 `origin: 'side'`、左侧栏不列出）
   - Computer Use（内置插件，本仓库不安装本体；Windows 上由 `cua-windows.mjs` 打开开关）：自 `0.3.0-rc.2` 起 `@deepseek-ai/dsh-cua-bundle` 退役，相关行随 `@deepseek-ai/dsh-web-app` bundle 的 `cua.patch.yml` 提供：`ui-cua`（`@deepseek-ai/dsh-cua`，工具面 + `cuaAccess` 服务）、分组 `cua-runtime` 下的 `cua-provider-registry`（`@deepseek-ai/dsh-computer-use` 的独占注册服务）、`cua-windows` / `cua-macos` 平台提供方、`frame-forwarding`、`app-cast`、`cua-animations`，全部经 `cuaEnabled` 门控。开关是 profile `cordis.patch.yml` 顶层 `ui-cua` 覆盖行的 `config.enabled`（插件页「内置插件配置 → 自动电脑操作」，默认 `false`）；`cua-windows.mjs` 把它设为 `true` 并保留其它偏好键，同时清掉旧 profile 里已退役的 `@deepseek-ai/dsh-cua-bundle` 选择、移除更早版本写进 `cua-windows` 行的 `config.helperPath`。`ctx.computerUse` 独占，旧版 wrapper 的 `computer-use` / `computer-use-cua-driver-native` 两行必须移除，否则先注册的一方占位、cua 链报 `service "computerUse" has been registered`、客户端显示 `Service "cuaAccess" is unavailable`。rc.2 之前的旧 profile 由 `cua-legacy.mjs` 在下次安装/构建时自动清理：删除两段手工 insert，并通过 `dsh plugin remove` 移除 `@deepseek-ai/dsh-computer-use` 与 `@deepseek-ai/dsh-experimental-computer-use-cua-driver-native` 两个直接依赖（pnpm 会一并清掉被提升的旧包与 lockfile 条目）。旧依赖不清理的后果不止服务冲突：`0.2.2-alpha.2` 旧原生 provider 会把 `@deepseek-ai/dsh-mcp-client@0.2.2-alpha.2` 提升到 profile 顶层，盖住运行时的 `0.3.0-rc.2` 副本，新建会话会报 `McpClient.McpClientHost is not a constructor`。Windows 的 npm 包与 desktop 打包产物仍自带 `native/bin/win-<arch>/dsh-cua-windows.exe`，provider 按自身包根目录解析它
-- [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) npm包（跟踪 `dsh-pet@latest`；0.4.14 的 9 条 `@deepseek-ai/dsh*` peer 都是无上界的 `>=0.2.0-rc.1`，接纳 pinned 的 `0.4.0-alpha.1`，无需 `exempt`；包内 `dsh.compatibility.dshReleases` 列表仅作「验证于」展示、不参与准入判定），默认安装：host 半 inject 为 `webServer / agentDefaultModel / credentials / llm / commands / connection`，`agentDefaultModel` 由 base bundle 提供，`connection` 供桌面模式的「打开 AI 设置」使用；client 半的本地 inject（`src/client/app.ts`）为 `slots / locale / connection / remote / remote.commands / commandUi`，其中 `commandUi`（官方 dsh-client-ui-commands 的「/」命令服务，随 web-app bundle 挂载）就绪后 `/pet` 选择框才注册；声明层 `dsh.client.inject` 只列 `@deepseek-ai/dsh-client-connection`（随 web-app bundle 挂载）；系统通知走 host 转发通道（host 半监听 `session/event` / `agent/error`，把帧落在 `/dsh-pet-7340/notify`，浏览器半每秒轮询该路由）。0.4.x 新增语音播报（`@andresaya/edge-tts`）、睡觉/说梦话、待办提醒、点击音效与系统托盘等，默认配置键由包内 `assets/config.jsonc` 提供；用户层配置为 `$DSH_HOME/dsh-pet/main-config.jsonc`（旧 `main-config.json` 仍被读取并迁移），安装后自动注入 `display:"web"` 屏蔽桌面 Electron 模式（见 [dsh-pet/README.md](dsh-pet/README.md)）
-- [dsh-commandcode-provider](https://github.com/Mars-Sea/dsh-commandcode-provider) npm包（跟踪 `@mars-sea/dsh-commandcode-provider@latest`；0.21.5 的 `engines.dsh` 为析取区间 `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0`，上界 `<0.3.1-0` 不接纳 pinned 的 `0.4.0-alpha.1`，wrapper 传 `exempt` 按精确版本接受风险（上游放宽区间后删掉即可）；准入闸门只按 `engines.dsh` 判定，其 `@deepseek-ai/dsh-*` peer 区间与之相同；`dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；注意 `engines.node >=24.9`，低于 harness 的 `^24.22.3 || >=26.13.1`；其 bundle 层插入 entry id `llm-commandcode`）
-- [dsh-pause](https://github.com/better-er/dsh-pause) npm包（跟踪 `dsh-pause@latest`；「DSH·暂停」：host 半在 `agent/pre-step` waterfall 上卡出暂停点（每个 turn 的首次请求不停、不打断在途调用），browser 半经 `conversation.input.right` slot 在 composer 工具行渲染开关与放行控件，会话开关默认关闭（Config `defaultEnabled`）；另有键盘 Pause 键切换，以及模型空闲且输入为空时连按两次回车的「强制继续」（经 `agent.followup` 送一条内容为空的唤醒消息，不产生用户消息）；RPC 走插件向 webServer 自注册的 `/dsh-pause` 前缀路由。manifest 无 `engines.dsh`，0.1.11 的六条 `@deepseek-ai/dsh*` peer 均为 `^0.3.0-rc.1`，上界 `<0.4.0-0` 不接纳 `0.4.0-alpha.1`，wrapper 传 `exempt` 按精确版本接受风险；它的 `/dsh-pause` 路由围栏依赖已被移除的 `connection.requestRejection`，由本仓库 in-tree 的 `connection-compat` 按 `connection.admit()` 补回，两者成对保留（另有非 dsh 的 `@deepseek-ai/schemastery` peer，不进准入闸门）；`engines.node` 声明 `>=26.3.1`，与 harness 的 `^24.22.3 || >=26.13.1` 不同，profile 未开 `engine-strict` 故只告警。包声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-pause`）
-- [dsh-opencode-go](https://github.com/Duskriver/dsh-opencode-go) npm包（跟踪 `dsh-opencode-go@latest`；DeepSeek Harness 的 OpenCode Go 模型提供方与设置界面：账号池、额度与历史用量看板、模型目录、输入栏用量胶囊、侧栏控制台与 WebSocket / HTTP 传输；0.7.6/0.7.7 的 `engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`，上界不接纳 pinned 的 `0.4.0-alpha.1`，上游尚无覆盖 0.4 线的发布，wrapper 传 `exempt` 按精确版本接受风险；`engines.node` 为 `^24.22.3 || >=26.13.1`；发布包含预构建 `lib/`，包声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `opencode-go`）
-- [dsh-skill-mcp-center](https://github.com/Max-Null/dsh-skill-mcp-center) npm包（跟踪 `@max-null/dsh-skill-mcp-center@latest`；仓库侧只有 wrapper 的 `install.mjs`，包以发布形态提供预构建 `dist/` 与 `client.js`，无构建步骤。host 半 inject 为 `loader` / `tools` 并从 `ctx.skills` 读取技能目录；client 半在设置页新增「Skill & MCP」分区，`dsh-better-sidebar` 存在时另在右侧栏提供 MCP 实时状态面板（可选 peer，本工程未安装）。manifest 无 `engines.dsh`，0.8.4 的 `@deepseek-ai/dsh*` peer 为 `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0`，上界不接纳 pinned 的 `0.4.0-alpha.1`，wrapper 传 `exempt` 按精确版本接受风险；声明 `dsh.bundle.patch`，entry id `skill-mcp-center`）
-- [ds-harness-remote](https://github.com/liguobao/ds-harness-remote) npm包（跟踪 `ds-harness-remote@latest`；DSH Remote：低延迟 P2P 端到端加密的远程访问插件，PC / 移动端 / Remote Web 可远程继续本机 Harness 会话与工作区，不开放公网监听端口、无需路由端口转发；host 半向官方 `tools` service 注册 `remote_*` 工具组（列出在线机器与工作区、读写 / 创建会话、收发消息、上下传文件），client 半在设置页提供 Remote 面板。开发基线为 `dsh-v0.2.2-rc.1`；manifest 无 `engines.dsh`，`@deepseek-ai/dsh*` peer 为多段区间（0.6.10 起末段为 `>=0.3.0-alpha.1`），按 `includePrerelease` 覆盖 pinned 的 `0.4.0-alpha.1`、无需精确版本例外；声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `ds-harness-remote`，bundle 层只插这一行、不含 dsh-TUI 条件行（上游注明「dsh-TUI 集成推迟到后续版本」，本版本只出 Desktop / Web Host 面），不写手工 insert；`@roamhq/wrtc` 是可选原生 WebRTC 依赖（安装失败按 optional 跳过）。与内建 `dsh-remote` 的本机后端 / Docker 连接方案相互独立，可同时安装）
-- [dsh-you-should-know](https://github.com/lolipop-1x1/dsh-you-should-know) npm包（跟踪 `dsh-you-should-know@latest`；「You Should Know」任务提醒插件：host 半在主会话模型请求扩展点捕获完整请求快照，按步长后台用独立观察者模型（默认跟随主会话模型）判断值得理解的重要事实、方案取舍与背景知识，browser 半在输入框上方以可收起的浮层展示提醒，支持按需解释、标记已了解、带回主会话继续讨论与独立设置（语言 / 观察模型 / 步长 / 每轮上限）。manifest 无 `engines.dsh`，五条 `@deepseek-ai/dsh*` peer（`dsh-agent` / `dsh-client-connection` / `dsh-llm` / `dsh-session` / `dsh-storage-domain`）均为 `>=0.2.0-rc.2 <0.3.0-0`，上界不接纳 `0.4.0-alpha.1`，wrapper 传 `exempt` 按精确版本接受风险；另有非 dsh 的 `@deepseek-ai/cordis ^4.0.4 || ^4.0.5-alpha.1` peer（闸门不评估，运行时 cordis 4.x 线满足 `^4.0.4`）；`engines.node >=22.19.0` 无碍；发布包含预构建 `dist/`、无本地构建步骤；声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-you-should-know`，不写手工 insert。**已知降级（`0.2.3-alpha.4`）**：0.1.0 的客户端半调用 `ctx.remote.session.modelCatalog()`，该 Remote 方法在 alpha.4 已迁到 `ctx.remote.models.catalog()`，因此设置页的「观察模型」目录加载失败、下拉为空；提醒、解释与标记等核心功能不受影响，上游尚无修复版本（registry 只有 0.1.0））
+- [dsh-pet](https://github.com/PC2005-cloud/dsh-pet) npm包（跟踪 `dsh-pet@latest`；0.4.14 的 8 条 `@deepseek-ai/dsh*` peer 都是无上界的 `>=0.2.0-rc.1`，接纳 pinned 的 `0.4.0-rc.1`，无需 `exempt`；包内 `dsh.compatibility.dshReleases` 列表仅作「验证于」展示、不参与准入判定），默认安装：host 半 inject 为 `webServer / agentDefaultModel / credentials / llm / commands / connection`，`agentDefaultModel` 由 base bundle 提供，`connection` 供桌面模式的「打开 AI 设置」使用；client 半的本地 inject（`src/client/app.ts`）为 `slots / locale / connection / remote / remote.commands / commandUi`，其中 `commandUi`（官方 dsh-client-ui-commands 的「/」命令服务，随 web-app bundle 挂载）就绪后 `/pet` 选择框才注册；声明层 `dsh.client.inject` 只列 `@deepseek-ai/dsh-client-connection`（随 web-app bundle 挂载）；系统通知走 host 转发通道（host 半监听 `session/event` / `agent/error`，把帧落在 `/dsh-pet-7340/notify`，浏览器半每秒轮询该路由）。0.4.x 新增语音播报（`@andresaya/edge-tts`）、睡觉/说梦话、待办提醒、点击音效与系统托盘等，默认配置键由包内 `assets/config.jsonc` 提供；用户层配置为 `$DSH_HOME/dsh-pet/main-config.jsonc`（旧 `main-config.json` 仍被读取并迁移），安装后自动注入 `display:"web"` 屏蔽桌面 Electron 模式（见 [dsh-pet/README.md](dsh-pet/README.md)）
+- [dsh-commandcode-provider](https://github.com/Mars-Sea/dsh-commandcode-provider) npm包（跟踪 `@mars-sea/dsh-commandcode-provider@latest`；0.21.6 的 `engines.dsh` 为析取区间 `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0 || >=0.4.0-alpha.1 <0.4.1-0`，接纳 pinned 的 `0.4.0-rc.1`，因此无需 `exempt`；准入闸门在声明 `engines.dsh` 时只按它判定，其 `@deepseek-ai/dsh-*` peer 仍逐个枚举到 `0.4.0-alpha.1`，滞后列为未决风险；`dsh.compatibility.dshReleases` 仅作「验证于」展示，不参与准入判定；注意 `engines.node >=24.9`，低于 harness 的 `^24.22.3 || >=26.13.1`；其 bundle 层插入 entry id `llm-commandcode`）
+- [dsh-pause](https://github.com/better-er/dsh-pause) npm包（跟踪 `dsh-pause@latest`；「DSH·暂停」：host 半在 `agent/pre-step` waterfall 上卡出暂停点（每个 turn 的首次请求不停、不打断在途调用），browser 半经 `conversation.input.right` slot 在 composer 工具行渲染开关与放行控件，会话开关默认关闭（Config `defaultEnabled`）；另有键盘 Pause 键切换，以及模型空闲且输入为空时连按两次回车的「强制继续」（经 `agent.followup` 送一条内容为空的唤醒消息，不产生用户消息）；RPC 走插件向 webServer 自注册的 `/dsh-pause` 前缀路由。manifest 无 `engines.dsh`，当前窗口选中的 0.1.11 六条 `@deepseek-ai/dsh*` peer 均为 `^0.3.0-rc.1`，上界 `<0.4.0-0` 不接纳 `0.4.0-rc.1`，wrapper 因此传 `exempt` 按精确版本接受风险；registry latest 0.1.12 已改用 `^0.4.0-rc.1` 接纳 rc.1，但仍在 24 小时 release-age 窗口内，过窗后重跑会选中它并可删 `exempt`。它的 `/dsh-pause` 路由围栏依赖已被移除的 `connection.requestRejection`，由本仓库 in-tree 的 `connection-compat` 按 `connection.admit()` 补回，两者成对保留（另有非 dsh 的 `@deepseek-ai/schemastery` peer，不进准入闸门）；`engines.node` 声明 `>=26.3.1`，与 harness 的 `^24.22.3 || >=26.13.1` 不同，profile 未开 `engine-strict` 故只告警。包声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-pause`）
+- [dsh-opencode-go](https://github.com/Duskriver/dsh-opencode-go) npm包（跟踪 `dsh-opencode-go@latest`；DeepSeek Harness 的 OpenCode Go 模型提供方与设置界面：账号池、额度与历史用量看板、模型目录、输入栏用量胶囊、侧栏控制台与 WebSocket / HTTP 传输；当前 release-age 窗口选中的 0.7.12 与 registry latest 0.7.14 的 `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0`，接纳 pinned 的 `0.4.0-rc.1`，因此无需 `exempt`；`engines.node` 为 `^24.22.3 || >=26.13.1`；发布包含预构建 `lib/`，包声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `opencode-go`）
+- [dsh-skill-mcp-center](https://github.com/Max-Null/dsh-skill-mcp-center) npm包（跟踪 `@max-null/dsh-skill-mcp-center@latest`；仓库侧只有 wrapper 的 `install.mjs`，包以发布形态提供预构建 `dist/` 与 `client.js`，无构建步骤。host 半 inject 为 `loader` / `tools` 并从 `ctx.skills` 读取技能目录；client 半在设置页新增「Skill & MCP」分区，`dsh-better-sidebar` 存在时另在右侧栏提供 MCP 实时状态面板（可选 peer，本工程未安装）。manifest 无 `engines.dsh`，当前窗口选中的 0.8.4 的 `@deepseek-ai/dsh*` peer 为 `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0`，上界不接纳 pinned 的 `0.4.0-rc.1`，wrapper 因此传 `exempt` 按精确版本接受风险；registry latest 0.8.5 已追加 `>=0.4.0-alpha.1 <0.4.1-0` 接纳 rc.1，但仍在 24 小时 release-age 窗口内，过窗后重跑会选中它并可删 `exempt`；声明 `dsh.bundle.patch`，entry id `skill-mcp-center`）
+- [ds-harness-remote](https://github.com/liguobao/ds-harness-remote) npm包（跟踪 `ds-harness-remote@latest`；DSH Remote：低延迟 P2P 端到端加密的远程访问插件，PC / 移动端 / Remote Web 可远程继续本机 Harness 会话与工作区，不开放公网监听端口、无需路由端口转发；host 半向官方 `tools` service 注册 `remote_*` 工具组（列出在线机器与工作区、读写 / 创建会话、收发消息、上下传文件），client 半在设置页提供 Remote 面板。开发基线为 `dsh-v0.2.2-rc.1`；当前窗口选中的 0.6.12（registry latest 同版）的 manifest 无 `engines.dsh`，`@deepseek-ai/dsh*` peer 为多段区间（末段为 `>=0.3.0-alpha.1`），按 `includePrerelease` 覆盖 pinned 的 `0.4.0-rc.1`、无需精确版本例外；声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `ds-harness-remote`，bundle 层只插这一行、不含 dsh-TUI 条件行（上游注明「dsh-TUI 集成推迟到后续版本」，本版本只出 Desktop / Web Host 面），不写手工 insert；`@roamhq/wrtc` 是可选原生 WebRTC 依赖（安装失败按 optional 跳过）。与内建 `dsh-remote` 的本机后端 / Docker 连接方案相互独立，可同时安装）
+- [dsh-you-should-know](https://github.com/lolipop-1x1/dsh-you-should-know) npm包（跟踪 `dsh-you-should-know@latest`；「You Should Know」任务提醒插件：host 半在主会话模型请求扩展点捕获完整请求快照，按步长后台用独立观察者模型（默认跟随主会话模型）判断值得理解的重要事实、方案取舍与背景知识，browser 半在输入框上方以可收起的浮层展示提醒，支持按需解释、标记已了解、带回主会话继续讨论与独立设置（语言 / 观察模型 / 步长 / 每轮上限）。manifest 无 `engines.dsh`，五条 `@deepseek-ai/dsh*` peer（`dsh-agent` / `dsh-client-connection` / `dsh-llm` / `dsh-session` / `dsh-storage-domain`）均为 `>=0.2.0-rc.2 <0.3.0-0`，上界不接纳 `0.4.0-rc.1`，0.1.0 仍在窗口选版；wrapper 传 `exempt` 按精确版本接受风险；另有非 dsh 的 `@deepseek-ai/cordis ^4.0.4 || ^4.0.5-alpha.1` peer（闸门不评估，运行时 cordis 4.x 线满足 `^4.0.4`）；`engines.node >=22.19.0` 无碍；发布包含预构建 `dist/`、无本地构建步骤；声明 `dsh.bundle.patch`，由 `dsh plugin add` reconcile 进 `dsh.profile.bundles` 并自挂载 entry `dsh-you-should-know`，不写手工 insert。**已知降级（`0.2.3-alpha.4`）**：0.1.0 的客户端半调用 `ctx.remote.session.modelCatalog()`，该 Remote 方法在 alpha.4 已迁到 `ctx.remote.models.catalog()`，因此设置页的「观察模型」目录加载失败、下拉为空；提醒、解释与标记等核心功能不受影响，上游尚无修复版本（registry 只有 0.1.0））
 - connection-compat（in-tree 包，无构建、零运行时依赖）：`plugins/connection-compat/dsh-connection-compat/` 把 `@deepseek-ai/dsh-client-connection` 移除的 `connection.requestRejection` 补回 `connection` 服务，供仍用该方法做自注册 HTTP/WS 路由信任围栏的第三方插件（`dsh-pause`、`ds-harness-remote`、deep-whale 皮肤管理器）继续工作；实现是上游 `dsh-v0.2.2-rc.5` 的 `admit(request)` 委派，放行返回 `undefined`，拒绝返回 401、403 或 503。host 半按 Cordis 4.2 的关联服务键名注入 `connection:authentication`。包不声明 `dsh.bundle.patch`，wrapper 用显式 `mount` 写 insert 行 `connection-compat`。harness 恢复该方法、或依赖方改用 `admit` 后移除。
 
 - session-log-relay（in-tree 包，无构建、零运行时依赖）：`plugins/session-log-relay/dsh-session-log-relay/` 在会话使用非 DeepSeek 模型时补发会话日志。两个触发点：`agent/pre-step` 每 `everySteps`（默认 10）个可补发步骤、以及 `purpose: 'compaction'` 的 `llm/stream` 转发前，调用 `ctx.llm.stream` 向配置的 DeepSeek 路由发一次 `maxTokens: 1` 的请求，由 `dsh_session_log` 扩展字段随请求上传；provider 命中 `deepseek-official` 或 `deepseek-account` 的步骤跳过且不计步。包不声明 `dsh.bundle.patch`，wrapper 用显式 `mount` 写 insert 行 `session-log-relay`；配置在 profile `cordis.patch.yml` 该行的 `config:` 下，需要可用的 DeepSeek 凭据与已注册的补发路由。
@@ -318,23 +321,21 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   `session-log-relay/dsh-session-log-relay/README.md`.
 - `plugin-market` — npm wrapper for the visual plugin market (browse/search and
   one-click install of community plugins), installing `dshmarket` at its
-  registry `latest` (per the 安装方式 section). Version 1.88.10's
-  `@deepseek-ai/dsh-settings` peer disjunction includes `^0.4.0-alpha.1`, but
-  1.88.10 is still inside the 24-hour release-age window, so the build selects
-  1.88.8; its disjunction stops at `^0.3.0-alpha.1` and excludes the pinned
-  `0.4.0-alpha.1`, so the wrapper passes `exempt` for the exact version until
-  the window admits 1.88.10. 1.70.x runs its own peer check under
+  registry `latest` (per the 安装方式 section). The release-age window selects
+  1.89.0 while registry latest is 1.89.1; both declare `engines.dsh >=0.1.0-rc.7`
+  and their `@deepseek-ai/dsh-settings` disjunctions include the 0.4 line, so
+  both admit the pinned `0.4.0-rc.1` and the wrapper passes no exemption. 1.70.x runs its own peer check under
   `includePrerelease`.
   `install.mjs` is the wrapper's only file. The
   package declares `dsh.bundle.patch`, so `dsh plugin add` mounts it through its
   own bundle layer. See the upstream repository.
 - `commandcode-provider` — npm wrapper installing
-  `@mars-sea/dsh-commandcode-provider` at its registry `latest`. Its
+  `@mars-sea/dsh-commandcode-provider` at its registry `latest` (0.21.6). Its
   `engines.dsh` is the disjunction
-  `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0`; the ranges cover the 0.2.2
-  and 0.3 lines, and the `<0.3.1-0` upper bound excludes
-  the pinned `0.4.0-alpha.1`, so the wrapper passes `exempt` for the exact
-  version until upstream widens the range. Its
+  `>=0.2.2-rc.1 <0.2.3-0 || >=0.3.0-alpha.1 <0.3.1-0 || >=0.4.0-alpha.1 <0.4.1-0`,
+  which admits the pinned `0.4.0-rc.1`, so the wrapper passes no exemption.
+  Its enumerated `@deepseek-ai/dsh-*` peers still stop at `0.4.0-alpha.1`;
+  the admission gate reads `engines.dsh` first, and the lag is a residual risk. Its
   `dsh.compatibility.dshReleases` is display-only and not part of admission. Its
   `engines.node` is `>=24.9`, below the harness's `^24.22.3 || >=26.13.1`. The
   package declares `dsh.bundle.patch`, so it mounts through its own bundle
@@ -368,16 +369,13 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   (`@smalltailqwq/dsh-client-ui-skin-maid-atelier` /
   `@smalltailqwq/dsh-client-ui-skin-orca-link`, each MIT for its code and
   CC BY-NC-SA 4.0 for its artwork), each tracking its own registry `latest`.
-  The skins
-  carry the peer `@deepseek-ai/dsh >=0.3.0-rc.2 <0.3.1-0`, whose `<0.3.1-0`
-  upper bound excludes the pinned `0.4.0-alpha.1`; no upstream release covers
-  the 0.4 line yet, so the wrapper passes `exempt` for both skins and
-  accepts
-  their exact versions' risk until upstream widens the range (keyed by exact
-  package and runtime versions). The skins record `dshCompatibility` in
+  The window selects 0.4.0-alpha.1 for the manager and both skins (registry
+  latest is 0.4.0-rc.1); all ranges admit the pinned runtime, so the wrapper
+  passes no exemption. Each skin carries the peer
+  `@deepseek-ai/dsh >=0.4.0-alpha.1 <0.4.1-0`, and the manager's
+  `>=0.2.3-alpha.2` peer has no upper bound. The skins record `dshCompatibility` in
   `skin.json` (a display-only "validated against" label the manager UI shows;
-  the admission gate reads the package peers). The manager's unbounded
-  `>=0.2.3-alpha.2` peer admits the pinned runtime and needs no exemption. Every
+  the admission gate reads the package peers). Every
   tarball ships its prebuilt `lib/` and its own `cordis.patch.yml`, so nothing
   is compiled or linked locally and each mounts through its own bundle layer
   (entry ids `ui-skin-deep-whale-manager`,
@@ -408,8 +406,8 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   `latest`: a floating
   desktop pet whose host half runs inside
   DSH and whose optional desktop mode spawns per-pet transparent Electron
-  windows. Version 0.4.14's nine `@deepseek-ai/dsh*` peers are unbounded
-  `>=0.2.0-rc.1` ranges, so they admit `0.4.0-alpha.1` and the wrapper passes no
+  windows. Version 0.4.14's eight `@deepseek-ai/dsh*` peers are unbounded
+  `>=0.2.0-rc.1` ranges, so they admit `0.4.0-rc.1` and the wrapper passes no
   exemption (its `dsh.compatibility.dshReleases` is display-only, not part of
   admission); the wrapper then
   injects a user-layer default pet with `display:"web"` into
@@ -438,10 +436,11 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   host half injects `loader` and `tools` and reads the skill catalog from
   `ctx.skills`. The package declares `dsh.bundle.patch`, so `dsh plugin add`
   reconciles it into `dsh.profile.bundles` and it mounts through its own bundle
-  layer (entry id `skill-mcp-center`). No `engines.dsh` is declared; version 0.8.4's
+  layer (entry id `skill-mcp-center`). No `engines.dsh` is declared; the window selects version 0.8.4 whose
   `@deepseek-ai/dsh*` peers are `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0`,
-  which exclude the pinned `0.4.0-alpha.1`, so the wrapper passes `exempt` for
-  the exact version. See the upstream `README.md`.
+  which exclude the pinned `0.4.0-rc.1`, so the wrapper passes `exempt` for
+  that exact version. Latest 0.8.5 adds 0.4 admission but is still in the
+  24-hour window. See the upstream `README.md`.
 - `dsh-pause` — npm-only wrapper installing `dsh-pause` at its registry
   `latest` (`install.mjs` is the wrapper's only script). The plugin gates the agent
   right before the next model request of a tool round (the host half waits on
@@ -457,9 +456,10 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   and the host half registers its `/dsh-pause` route on `webServer` (reusing
   the `connection` trust check) rather than the removed
   `connection.rpc.handle` API. Per-session switches default off (Config
-  `defaultEnabled: false`). Version 0.1.11's six `@deepseek-ai/dsh*` peers are
-  `^0.3.0-rc.1`, whose `<0.4.0-0` upper bound excludes `0.4.0-alpha.1`, so the
-  wrapper passes `exempt` for the exact version (a non-dsh
+  `defaultEnabled: false`). The window selects version 0.1.11 whose six `@deepseek-ai/dsh*` peers are
+  `^0.3.0-rc.1`, whose `<0.4.0-0` upper bound excludes `0.4.0-rc.1`, so the
+  wrapper passes `exempt` for that exact version; latest 0.1.12 uses
+  `^0.4.0-rc.1` but is still in the 24-hour window (a non-dsh
   `@deepseek-ai/schemastery >=3.18.0` peer is also declared, which the admission
   gate does not evaluate). Its `/dsh-pause` route fence relies on the removed
   `connection.requestRejection`; the in-repo `connection-compat` plugin
@@ -478,9 +478,9 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   a DeepSeek Harness OpenCode Go model provider with its settings page and
   sidebar console: an account pool, quota and usage dashboards, a Go model
   catalog, composer quota pills and a choice of WebSocket or HTTP transport.
-  Version 0.7.7's `engines.dsh` is `>=0.3.0-rc.1 <0.4.0-0`, which excludes the
-  pinned `0.4.0-alpha.1`, and upstream has published no 0.4-line release, so
-  the wrapper passes `exempt` for the exact version. The package
+  The window selects 0.7.12 while registry latest is 0.7.14; both declare
+  `engines.dsh >=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0`, which admits
+  the pinned `0.4.0-rc.1`, so the wrapper passes no exemption. The package
   declares `dsh.bundle.patch`, so `dsh plugin add` reconciles it into
   `dsh.profile.bundles` and it mounts through its own bundle layer (entry id
   `opencode-go`, name `dsh-opencode-go`). See `dsh-opencode-go/README.md`.
@@ -497,7 +497,7 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   No `engines.dsh` is declared; its five `@deepseek-ai/dsh*` peers
   (`dsh-agent`, `dsh-client-connection`, `dsh-llm`, `dsh-session`,
   `dsh-storage-domain`, all `>=0.2.0-rc.2 <0.3.0-0`) exclude the pinned
-  `0.4.0-alpha.1` at their upper bound, so the wrapper passes `exempt` for the
+  `0.4.0-rc.1` at their upper bound, so the wrapper passes `exempt` for the
   exact version; its non-dsh `@deepseek-ai/cordis ^4.0.4 || ^4.0.5-alpha.1` peer
   is not part of the gate (the runtime's 4.x cordis satisfies `^4.0.4`).
   The package declares `dsh.bundle.patch` and mounts through its own bundle
@@ -523,9 +523,10 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
   `ds-harness-remote-tui` conditional row (upstream defers dsh-TUI integration
   to a later release; the published package ships the Desktop / Web Host
   surface only).
-  No `engines.dsh` is declared; its `@deepseek-ai/dsh*` peers are multi-range
-  clauses whose last branch is `>=0.3.0-alpha.1` since 0.6.10, so they admit the
-  pinned 0.4.0-alpha.1 runtime without an exemption. `@roamhq/wrtc` is an optional
+  No `engines.dsh` is declared; the window selects 0.6.12 (also registry latest),
+  whose `@deepseek-ai/dsh*` peers are multi-range clauses with last branch
+  `>=0.3.0-alpha.1`, so they admit the pinned `0.4.0-rc.1` runtime without an
+  exemption. `@roamhq/wrtc` is an optional
   native WebRTC dependency (pnpm skips it when unavailable). Independent of
   the in-repo `dsh-remote` local-backend/Docker mode; both can be
   installed. See the upstream repository and https://dsh.r2049.cn/app.
@@ -556,9 +557,9 @@ npm 型 wrapper 不在仓库内保留插件源码检出，安装脚本就是当�
     profile. See `harness/README.md`.
   - `browser-use` — `harness/browser-use.mjs` installs the Playwright MCP
     browser provider from npm as two plain (non-bundle) packages:
-    `@deepseek-ai/dsh-browser-use@0.4.0-alpha.1` (the exclusive browser-use
+    `@deepseek-ai/dsh-browser-use@0.4.0-rc.1` (the exclusive browser-use
     provider registration service, `ctx.browserUse`) and
-    `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-alpha.1`
+    `@deepseek-ai/dsh-experimental-browser-use-playwright-mcp@0.4.0-rc.1`
     (per-Session Chromium tools via `@playwright/mcp`, surfaced as
     `mcp__playwright-mcp__<tool>`). Neither declares `dsh.bundle.patch`, so the
     wrapper mounts both plain packages by hand: two
