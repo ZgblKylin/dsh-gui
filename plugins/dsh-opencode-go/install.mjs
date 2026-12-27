@@ -16,9 +16,9 @@
  * `dsh.profile.bundles`，由 bundle 层自己挂载——本脚本不写手工
  * `cordis.patch.yml` insert（那会 double-mount）。
  *
- * 准入：当前 0.7.7 发布的 `engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`，上界不接纳
- * 本仓库 pin 的 harness `dsh-v0.4.0-alpha.1`，上游尚无覆盖 0.4 线的发布，因此
- * wrapper 传 `exempt` 按精确版本接受风险；例外随下一次 harness 升级自动失效。
+ * 准入：当前 release-age 窗口选中的 0.7.12 与 registry latest 0.7.14 的
+ * `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0`，接纳
+ * 本仓库 pin 的 `dsh-v0.4.0-rc.1`，因此无需 `exempt`。
  *
  * Target: `$DSH_HOME/profiles/<profile>`（`DSH_PLUGIN_PROFILE` 选择 profile，默认
  * `web`）。`DSH_HOME` 由桌面壳钉到 `<runtime-root>/.dsh`，显式覆盖由共享流水线
@@ -30,10 +30,4 @@ import { installNpmPlugin } from '../../scripts/plugin-install.mjs'
 await installNpmPlugin({
   id: 'dsh-opencode-go',
   packageSpec: 'dsh-opencode-go@latest',
-  exempt:
-    'The current dsh-opencode-go release declares engines.dsh >=0.3.0-rc.1 <0.4.0-0, '
-    + 'whose upper bound excludes the pinned dsh-v0.4.0-alpha.1 runtime, and upstream '
-    + 'has published no release covering the 0.4 line; the exact version is accepted as '
-    + 'risked until upstream widens the range. The exemption is keyed by exact package '
-    + 'version and exact runtime version, so the next harness upgrade invalidates it.',
 })

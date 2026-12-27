@@ -8,11 +8,9 @@
  * `dsh plugin add` 会把它 reconcile 进 `dsh.profile.bundles` 并由 bundle 层自行
  * 挂载，因此本脚本不写手工 insert（那会 double-mount）。
  *
- * 准入：1.88.10 的 `@deepseek-ai/dsh-settings` peer 已加入 `^0.4.0-alpha.1`，
- * 但该版本尚在 24 小时 release-age 窗口内，构建实际选择的是 1.88.8；其 peer
- * 析取只到 `^0.3.0-alpha.1`，上界 `<0.4.0-0` 不接纳 pinned 的
- * `dsh-v0.4.0-alpha.1`。wrapper 因此传 `exempt` 按精确版本接受风险，待窗口放行
- * 1.88.10 后即可删除。
+ * 准入：当前 release-age 窗口选中的 1.89.0 与 registry latest 1.89.1 均以
+ * `engines.dsh >=0.1.0-rc.7` 接纳 pinned 的 `dsh-v0.4.0-rc.1`；其
+ * `@deepseek-ai/dsh-settings` peer 也覆盖 0.4 线，因此无需 `exempt`。
  *
  * Target: `$DSH_HOME/profiles/web/`. `DSH_HOME` is pinned to `<runtime-root>/.dsh`
  * by the desktop shell; this script honors an explicit `DSH_HOME` override
@@ -24,11 +22,4 @@ import { installNpmPlugin } from '../../scripts/plugin-install.mjs'
 await installNpmPlugin({
   id: 'plugin-market',
   packageSpec: 'dshmarket@latest',
-  exempt:
-    'The dshmarket release selected by the release-age window (1.88.8 while 1.88.10 is '
-    + 'inside the window) declares an @deepseek-ai/dsh-settings peer disjunction ending at '
-    + '^0.3.0-alpha.1, which excludes the pinned dsh-v0.4.0-alpha.1 runtime; 1.88.10 adds '
-    + '^0.4.0-alpha.1 but is not yet installable under the 24h window. The exact version is '
-    + 'accepted as risked until the window admits 1.88.10. The exemption is keyed by exact '
-    + 'package version and exact runtime version, so the next harness upgrade invalidates it.',
 })

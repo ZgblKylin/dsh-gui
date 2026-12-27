@@ -6,7 +6,7 @@
 
 dsh 0.2.3 从 `@deepseek-ai/dsh-client-connection` 移除了
 `connection.requestRejection(request)`，只保留 `admit(request)`；`admit`
-的结果在放行时带 `peer`，拒绝时带 `rejection: 401 | 403`。被移除的方法原本只是
+的结果在放行时带 `peer`，拒绝时带 `rejection: 401 | 403 | 503`。被移除的方法原本只是
 对该结果的一行委派：
 
 ```ts

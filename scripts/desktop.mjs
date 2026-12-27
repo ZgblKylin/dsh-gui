@@ -41,7 +41,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
 import {
   HARNESS,
   IS_WINDOWS,
@@ -1098,14 +1098,43 @@ function buildShim(options) {
 }
 
 /**
- * Whether a `DeepSeek Harness.exe` process is currently running. `tasklist`
- * exits 0 with an informational line when nothing matches, so the name in the
- * output is the answer.
+ * Whether the process paths name this runtime root's landed desktop executable.
+ * A verification worktree builds beside a running main checkout, so the image
+ * name alone cannot say whether this profile is owned by a live instance.
+ * @param {string} paths - newline-separated executable paths.
+ * @param {string} [targetExe] - expected executable path.
+ * @returns {boolean}
+ */
+export function desktopRunningAt(paths, targetExe = join(LANDING, APP_EXE)) {
+  const expected = resolve(targetExe).toLowerCase()
+  return paths
+    .split(/\r?\n/u)
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== '')
+    .some((entry) => resolve(entry).toLowerCase() === expected)
+}
+
+/**
+ * Whether this runtime root's landed `DeepSeek Harness.exe` is running.
+ * `tasklist` exits 0 with an informational line when nothing matches, so the
+ * name in its output is the fast no-match answer. Its match is then resolved to
+ * executable paths: another checkout's running instance does not own this
+ * checkout's desktop profile. If the path query fails, err on the safe side and
+ * report a running instance.
  * @returns {boolean}
  */
 function desktopAppRunning() {
   const result = capture('tasklist', ['/FI', 'IMAGENAME eq DeepSeek Harness.exe', '/NH'])
-  return result.ok && /DeepSeek Harness\.exe/i.test(result.stdout)
+  if (!result.ok || !/DeepSeek Harness\.exe/i.test(result.stdout)) return false
+  const paths = capture('powershell.exe', [
+    '-NoLogo',
+    '-NoProfile',
+    '-NonInteractive',
+    '-Command',
+    "Get-CimInstance Win32_Process -Filter \"Name='DeepSeek Harness.exe'\" | ForEach-Object { $_.ExecutablePath }",
+  ])
+  if (!paths.ok || paths.stdout.trim() === '') return true
+  return desktopRunningAt(paths.stdout)
 }
 
 /**
@@ -1342,15 +1371,21 @@ function buildQuickAssistantHost(options = {}) {
       console.log(`skipped: ${source} is absent in this checkout`)
       return { quickAssistant: QUICK_ASSISTANT_EXE, quickAssistantBytes: null }
     }
-    const cargoBinary = resolveCargo()
-    if (cargoBinary === null) {
+    const resolvedCargo = resolveCargo()
+    // resolveCargo returns null both when bare `cargo` is usable and when no
+    // toolchain exists. Probe the bare command so an available Rust toolchain
+    // builds the helper instead of being reported as missing.
+    const cargoAvailable = resolvedCargo !== null
+      || spawnSync('cargo', ['--version'], { stdio: 'ignore', shell: false }).status === 0
+    if (!cargoAvailable) {
       console.warn(
         'cargo not found: the quick-assistant overlay host cannot be compiled here. '
         + 'Run "npm run build" on a machine with Rust, or the plugin will report a missing helper in its settings page.',
       )
       return { quickAssistant: QUICK_ASSISTANT_EXE, quickAssistantBytes: null }
     }
-    const env = { ...process.env, ...cargoToolchainEnv(cargoBinary) }
+    const cargoBinary = resolvedCargo ?? 'cargo'
+    const env = { ...process.env, ...cargoToolchainEnv(resolvedCargo) }
     run(cargoBinary, ['build', '--release', '--bin', QUICK_ASSISTANT_BIN], { cwd: SRC_TAURI, env })
     const artifact = join(SRC_TAURI, 'target', 'release', QUICK_ASSISTANT_FILE)
     if (!existsSync(artifact)) {
