@@ -63,7 +63,6 @@ npm 型 wrapper 只有 `install.mjs`：包从 registry 安装，仓库内不保�
 | `auto-update`、`desktop-tabs` | in-tree 源码 | 只装 desktop profile：`DSH_PLUGIN_PROFILE` 不是 `desktop` 时跳过 |
 | `deep-whale`、`dsh-web-ui` | npm 发布包（一个 wrapper 多个包） | 每包一个 `<包名>@latest` 安装目标；`dsh.bundle.patch` 自挂载 |
 | `plugin-market`、`dsh-pet`、`skill-mcp-center` | npm 发布包（单包） | `dsh.bundle.patch` 自挂载；`dsh-pet` 装后另注入用户配置 |
-| `commandcode-provider` | npm 发布包（单包） | `engines.dsh` 区间接纳当前 runtime，不需要 `exempt` |
 | `harness` | 官方 `@deepseek-ai/dsh-*` npm 包组 | 平铺脚本：`browser-use.mjs` 装两个普通包并由显式 `mount` 写 insert 行；`cua-windows.mjs` 构建 helper 并启用官方 cua bundle；`sidechat.mjs` 装侧栏对话包（bundle 自挂载） |
 
 靠提示词与现有工具完成的用户级指令（例如 `/review`）做成 skill，不要建 wrapper：

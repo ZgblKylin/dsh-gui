@@ -62,3 +62,13 @@
 ## 阶段一结论与待审批
 
 阶段一适配与记录提交到 `staging/verify`，worktree 工作区干净；主仓库仍在 `master` 的 `05d678d`、主工程 harness 子模块仍为 `dsh-v0.4.0-alpha.1`，未合并、未在主工程构建或安装。阶段一的功能证据齐全（最终完整构建退出 0、web dump 退出 0、WebUI 真实渲染/会话/插件页可用、Desktop 落位实例完成欢迎→主界面→插件页交互并已关闭），但存在上述 **CUA 授权超时改用原生+CDP留证** 与 **staging GUI 需要兼容旗标** 两项验证限制。等待用户审阅并明确审批后，才可执行阶段二：在用户停止运行中的 Desktop 实例后由用户合并 `staging/verify`、更新主工程子模块指针，并由用户在主工程运行 `npm run build:desktop` 完成实装；本会话不代跑主工程构建/安装。
+
+## 后续调整：移除 commandcode-provider（2026-12-28）
+
+用户后续要求不再安装 Command Code 提供方。此变更在已合入主线的 `staging/verify`（基于 `56f9d8b`）上完成：删除 `plugins/commandcode-provider/` 的 `install.mjs` 与 `README.md`，从 `plugins/README.md` 的安装方式列表、豁免总览、中文插件清单和 `dsh-gui-plugin-dev` skill 对照表移除其条目；历史升级记录不改写。
+
+卸载按 `dsh-plugin-uninstall` 流程先在 staging 执行：落位 rc.1 CLI 分别执行 `dsh.cmd plugin --profile web remove '@mars-sea/dsh-commandcode-provider'` 与同一命令的 desktop 版本（desktop profile 的 node_modules 来自仓库根 `.pnpm-store`，运行时显式设置 `pnpm_config_store_dir` 与该绑定一致），均退出 0。随后 web/desktop 的 `package.json` 依赖与 `dsh.profile.bundles` 均无该包，profile 的 `node_modules/@mars-sea/dsh-commandcode-provider`、lockfile、`pnpm-workspace.yaml`、`cordis.patch.yml` 及 `compatibility.json` 中均无残留；`.staging/.dsh/gui/npm-installs.json` 与该缓存 `npm-latest.json` 中的包条目也已清除。未改动 harness home 级 patch/settings。
+
+移除后的验证结果：`npm run build:desktop -- --plugins-only`（显式 staging `DSH_HOME`）退出 0，重放 **20** 个安装脚本，desktop profile 为 **26** 依赖、**24** bundle，未重新安装 commandcode，`bundles: 0 re-registered`；`npm run test:scripts` **79 pass / 0 fail**；`dsh.cmd --profile web --dump-config` 退出 0（1510 行），组合中无 `commandcode`/`llm-commandcode` 或加载错误。以空闲端口 `54556` 启动 worktree WebUI，真实打开后新建会话/插件页正常，已安装列表无 Command Code 提供方，无加载失败或错误覆盖层（截图 `.staging/evidence-webui-no-commandcode.png`；外部 Remote/Market 网络错误与上一轮相同）。已落位 Desktop 实例（复用 rc.1 产物，staging profile 已清理）也重新启动并通过原生截图 + CDP 交互检查：欢迎页可继续，主界面与插件页正常，展开完整已安装列表后 `hasCommandCode=false`，无新增错误（`.staging/evidence-desktop-no-commandcode-expanded.png`）；随后关闭 staging 主进程和 helper，端口无监听、无 staging 进程。
+
+本次只删除安装入口并清理验证环境；没有新增自动卸载迁移脚本，未来构建由 wrapper 集合决定不再安装该包。主仓库保持 `56f9d8b` 未改动，尚需用户审批后把新的 `staging/verify` 提交合并回主分支；主工程已有 profile 的既有副本如需立即移除，应由用户在停止运行中的实例后执行受管 `dsh plugin --profile <profile> remove @mars-sea/dsh-commandcode-provider`（并清理其 `npm-installs.json` 记录），再由用户重新构建 `npm run build:desktop`，本会话不代为改动主工程 profile。
