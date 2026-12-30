@@ -5,8 +5,10 @@
  * The shell's update dialog posts "dsh-gui:ai-update" messages into the
  * embedded page (a synthetic window message dispatched at document top level,
  * where window.parent === window). This plugin does NOT create a session by
- * itself; it selects the 「创造模式」(creator) preset for the session it lands
- * on and prefills the prompt. It:
+ * itself; it selects the 「智能体模式」(Agent Mode) preset (`ptc`) for the
+ * session it lands on and prefills the prompt. Since `dsh-v0.4.1-alpha.1` the
+ * harness no longer ships a built-in Creator preset, and `ptc` is the default
+ * Agent Mode composition. It:
  *
  *  1. validates the request (type + version + requestId + prompt),
  *  2. selects the dsh-gui project directory — the standard workspace pick:
@@ -14,12 +16,12 @@
  *     session (a fresh one is only minted when the workspace has none, exactly
  *     like clicking the workspace on the home screen) and opens it via
  *     uiWorkspace.openSession,
- *  3. auto-selects the 「创造模式」(cordis) preset for that blank session via
+ *  3. auto-selects the 「智能体模式」(ptc) preset for that blank session via
  *     ctx.remote.agentPresets.select — the same selection the hero chip and
- *     the settings creator-draft entry make, so the AI-update work runs under
- *     the creator's composition (runtime inspection, plugin experiments,
- *     preset authoring guidance) instead of the deployment default; a refusal
- *     fails the request rather than silently running under another preset,
+ *     the preset picker make, so the AI-update work runs under the Agent Mode
+ *     composition (runtime inspection, plugin experiments, plugin manager
+ *     tools) instead of the deployment default; a refusal fails the request
+ *     rather than silently running under another preset,
  *  4. prefills the composer draft with the prompt,
  *  5. replies to window.parent with "dsh-gui:ai-update-result" so the shell
  *     can toast success/failure.
@@ -34,14 +36,14 @@ const RESULT_TYPE = 'dsh-gui:ai-update-result'
 const PROTOCOL_VERSION = 1
 
 /**
- * The 「创造模式」(Creator mode) preset id: the harness's shipped `cordis`
- * preset (preset.yml publishes the display name 「创造模式」), whose
- * composition adds runtime inspection, plugin experiments, and
- * preset-authoring guidance on top of the standard capabilities — the
+ * The 「智能体模式」(Agent Mode) preset id: the harness's shipped `ptc`
+ * preset (default Agent Mode composition), whose plugins include
+ * `tool-cordis`, `tool-registry-ptc` and `tool-plugin-manager` — the
  * composition an AI-update run of the dsh-gui repo (and its plugins /
- * harness submodule) is built for.
+ * harness submodule) is built for. The former built-in Creator preset
+ * (`cordis`) was removed upstream since `dsh-v0.4.1-alpha.1`.
  */
-const CREATOR_PRESET_ID = 'cordis'
+const AI_UPDATE_PRESET_ID = 'ptc'
 
 /** Wire shape the shell sends. */
 interface AiUpdateRequest {
@@ -209,19 +211,19 @@ async function run(ctx: ClientCtxLike, request: AiUpdateRequest): Promise<void> 
   const sessionId = await uiWorkspace.connectWorkspace(targetWorkspaceId)
   uiWorkspace.openSession(sessionId)
 
-  // Auto-select the 「创造模式」(creator) preset for the blank session — the
-  // same `agentPresets.select` the hero chip's pick and the settings
-  // creator-draft entry make. connectWorkspace always lands on a blank
+  // Auto-select the 「智能体模式」(ptc) preset for the blank session — the
+  // same `agentPresets.select` the hero chip's pick makes. connectWorkspace
+  // always lands on a blank
   // session, so the swap is legal; the AI-update work (dsh-gui repo hygiene,
   // plugin experiments, harness-submodule pinning) is exactly what that
   // composition is for. Selection is load-bearing: a refusal fails the
   // request instead of silently running the update under the deployment
   // default preset.
-  const selected = await ctx.remote.agentPresets.select(sessionId, CREATOR_PRESET_ID)
+  const selected = await ctx.remote.agentPresets.select(sessionId, AI_UPDATE_PRESET_ID)
   if (!selected.ok) {
     const reason = selected.error?.details?.reason
     throw new Error(
-      '无法自动选择「创造模式」（cordis）预设：'
+      '无法自动选择「智能体模式」（ptc）预设：'
       + (typeof reason === 'string' && reason !== '' ? reason : selected.error?.message ?? '未知原因'),
     )
   }

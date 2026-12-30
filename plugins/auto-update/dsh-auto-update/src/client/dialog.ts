@@ -190,7 +190,7 @@ export function createUpdateDialog(options: UpdateDialogOptions): UpdateDialog {
   batchButton.title = `按行顺序更新所有有可用更新的模块与插件（顶层 dsh-gui 优先）。${UPDATE_WARNING}`
   batchButton.hidden = true
   const aiAllButton = button('AI 更新全部', AI_ALL_ATTR)
-  aiAllButton.title = `回到项目首页选中 dsh-gui 目录，自动选中「创造模式」预设并预填 ${AI_UPDATE_SKILL} 提示词（发送前可再改）`
+  aiAllButton.title = `回到项目首页选中 dsh-gui 目录，自动选中「智能体模式」预设并预填 ${AI_UPDATE_SKILL} 提示词（发送前可再改）`
   aiAllButton.hidden = true
   headActions.append(refreshButton, batchButton, aiAllButton)
   head.append(headMain, headActions)
@@ -541,7 +541,7 @@ export function createUpdateDialog(options: UpdateDialogOptions): UpdateDialog {
       : '在该模块目录内 fetch 并检出所选更新目标'}。${GIT_UPDATE_WARNING}`
 
     const aiButton = button('AI 更新', AI_ATTR)
-    aiButton.title = `回到项目首页选中 dsh-gui 目录，自动选中「创造模式」预设并预填 ${AI_UPDATE_SKILL} 提示词（发送前可再改）`
+    aiButton.title = `回到项目首页选中 dsh-gui 目录，自动选中「智能体模式」预设并预填 ${AI_UPDATE_SKILL} 提示词（发送前可再改）`
     // Two cases where the AI flow must not run: a checkout whose tag would be
     // moved onto a non-tag commit (the shell's grayed-out case), and the
     // top-level checkout itself (the dsh-gui-update skill keeps the repository
@@ -662,7 +662,7 @@ export function createUpdateDialog(options: UpdateDialogOptions): UpdateDialog {
       : `把安装脚本 ${script !== '' ? script : '（未知路径）'} 中的版本 pin 改到 ${target} 并重新执行该脚本，完成本行插件的重新安装（当前 profile 就地生效；新设备重新部署也会按新的 pin 安装）。完成后按底部提示重新构建。`
 
     const aiButton = button('AI 更新', AI_ATTR)
-    aiButton.title = `回到项目首页选中 dsh-gui 目录，自动选中「创造模式」预设并预填 ${AI_UPDATE_SKILL} 提示词（发送前可再改）`
+    aiButton.title = `回到项目首页选中 dsh-gui 目录，自动选中「智能体模式」预设并预填 ${AI_UPDATE_SKILL} 提示词（发送前可再改）`
 
     changelogButton.addEventListener('click', () => { options.changelog.open(project, 'commit') })
     runButton.addEventListener('click', () => { void runUpdate([project]) })

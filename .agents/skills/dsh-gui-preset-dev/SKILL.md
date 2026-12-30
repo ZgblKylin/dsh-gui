@@ -1,14 +1,14 @@
 ---
 name: dsh-gui-preset-dev
-description: 'Use when creating, changing, installing, or reviewing an agent preset in the dsh-gui repo, when writing a `presets/<id>/install.mjs`, when deciding between the versioned `presets/` source tree and the runtime profile patch layer, or when authoring or validating an `@deepseek-ai/dsh-agent-preset` declaration. Covers dsh-gui preset layout and install flow, then routes composition authoring to the deepseek-harness Creator mode, shipped preset declarations, and reference docs.'
-whenToUse: 在 dsh-gui 仓库 `presets/` 下创建、修改、安装、审查 agent preset，写 `presets/<id>/install.mjs`，在版本化 `presets/` 源目录与运行期 profile patch 层之间取舍，或编写/校验 `@deepseek-ai/dsh-agent-preset` 声明时使用。组合写法问题交给 deepseek-harness 创造模式、随包 preset 声明与参考文档。
+description: 'Use when creating, changing, installing, or reviewing an agent preset in the dsh-gui repo, when writing a `presets/<id>/install.mjs`, when deciding between the versioned `presets/` source tree and the runtime profile patch layer, or when authoring or validating an `@deepseek-ai/dsh-agent-preset` declaration. Covers dsh-gui preset layout and install flow, then routes composition authoring to the deepseek-harness Agent Mode (`ptc`), shipped preset declarations, and reference docs.'
+whenToUse: 在 dsh-gui 仓库 `presets/` 下创建、修改、安装、审查 agent preset，写 `presets/<id>/install.mjs`，在版本化 `presets/` 源目录与运行期 profile patch 层之间取舍，或编写/校验 `@deepseek-ai/dsh-agent-preset` 声明时使用。组合写法问题交给 deepseek-harness 智能体模式（`ptc`）、随包 preset 声明与参考文档。
 ---
 
 # dsh-gui preset 开发
 
 本 skill 负责 dsh-gui 里的 agent preset（`presets/<id>/` + `install.mjs`）。
-preset 声明里每行插件怎么写、哪些服务能进 preset，以 deepseek-harness 的「创造模式」
-指导和官方 preset 契约文档为准；本 skill 把这些说明与范例汇总，并补上 dsh-gui
+preset 声明里每行插件怎么写、哪些服务能进 preset，以 deepseek-harness 的「智能体模式」（`ptc`）
+组合和官方 preset 契约文档为准；本 skill 把这些说明与范例汇总，并补上 dsh-gui
 自己的交付规则。
 
 ## 0. 首要规则：源目录 + 安装脚本，不要直接写 profile patch
@@ -28,16 +28,23 @@ preset 声明里每行插件怎么写、哪些服务能进 preset，以 deepseek
 - **不要覆盖随包声明行**（行 id 形如 `preset-standard`）。需要派生就整体复制
   它的 `config.plugins` 再改，自己的预设用不同的行 id 与 `config.id`。
 
-## 1. deepseek-harness 的「创造模式」是什么
+## 1. deepseek-harness 的「智能体模式」（`ptc`）是什么
 
-「创造模式」是随 `@deepseek-ai/dsh-web-app` bundle 发布的 `cordis` preset 声明：
+上游自 `dsh-v0.4.1-alpha.1` 起移除了内置「创造模式」preset（`cordis` 声明删除），
+默认的新会话模式是「智能体模式」（英文 "Agent Mode"，preset id `ptc`）；`standard`
+改名传统模式（Legacy，默认隐藏，需在设置里启用才出现在选择器），`cordis` 只是
+`standard` 的兼容别名（profile 自行声明了 `cordis` 时除外）。新的插件任务与
+preset 创作使用 `ptc`。
 
-- 声明真源：[`packages/bundle/web-app/presets/cordis.patch.yml`](../../../deepseek-harness/packages/bundle/web-app/presets/cordis.patch.yml) —— 一条 `insert` 行，行 id `preset-cordis`，`config.id` 为 `cordis`。
-- 声明的字段契约（`id`、`plugins`、`name`、`description`、`order`）见
+`ptc` 是随 `@deepseek-ai/dsh-web-app` bundle 发布的 preset 声明：
+
+- 声明真源：[`packages/bundle/web-app/presets/ptc.patch.yml`](../../../deepseek-harness/packages/bundle/web-app/presets/ptc.patch.yml) —— 一条 `insert` 行，行 id `preset-ptc`，`config.id` 为 `ptc`，`order: 1`。
+- 传统模式真源：[`packages/bundle/web-app/presets/standard.patch.yml`](../../../deepseek-harness/packages/bundle/web-app/presets/standard.patch.yml) —— 行 id `preset-standard`，`config.id` 为 `standard`，`availability: legacy`。
+- 声明的字段契约（`id`、`plugins`、`name`、`description`、`order`、`availability`）见
   [`packages/preset/agent-preset/README.md`](../../../deepseek-harness/packages/preset/agent-preset/README.md)。
 
 它的组成 = `standard` 的全部能力 + 运行时检查与插件管理工具（`tool-cordis`、
-`tool-plugin-manager`）+ 随包技能 + 与 `standard` 相同的 persona。persona 与技能
+`tool-registry-ptc`、`tool-plugin-manager`）+ 随包技能 + 与 `standard` 相同的 persona。persona 与技能
 承载的创作规则是编写 preset 的起点：
 
 1. **Harness 的一切能力都是 Cordis 插件行**，一条 preset 声明的 `config.plugins`
@@ -47,15 +54,15 @@ preset 声明里每行插件怎么写、哪些服务能进 preset，以 deepseek
      模型路由、subagent 注册表与后端。进程级单例，**不放 preset**。
    - AGENT PRESET：一个会话贡献给这些注册表的东西——工具、persona、prompt
      段落、compaction 策略。per-session，放 preset。
-3. **复制优先，永不改随部署发布的声明**。要改 `standard`/`minimal`/`cordis` 等，
+3. **复制优先，永不改随部署发布的声明**。要改 `standard`/`minimal`/`ptc` 等，
    先复制 `config.plugins` 成新声明再改。直接编辑
-   `packages/bundle/web-app/presets/` 会被升级覆盖，破坏 `cordis` 会让创造模式
+   `packages/bundle/web-app/presets/` 会被升级覆盖，破坏 `ptc` 会让默认智能体模式
    本身失效。
 4. **动组合前加载 `dsh-doc` skill 并读其 `references/compositions.md`**。
 5. 发布一个服务的行必须和消费它的行一起放进带 `isolate` realm 的 group 里，否则
    preset 挂载会被拒绝（见 3.3）。
 
-创造模式随带的 `dsh-doc` skill 是权威指导，编写任何 preset 前先读：
+随 `ptc` / `standard` 声明的 `skill-filesystem` 行挂载的 `dsh-doc` skill 是权威指导，编写任何 preset 前先读：
 
 - [`skills/dsh-doc/SKILL.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/SKILL.md)
   —— skill 入口与 references 索引。
@@ -64,7 +71,7 @@ preset 声明里每行插件怎么写、哪些服务能进 preset，以 deepseek
 - [`skills/dsh-doc/references/composition-reference.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/composition-reference.md)
   —— Loader YAML 方言（`insert`、按 id 覆盖、`group`、`disabled`、`isolate`、`!!js`）与可安装包清单。
 - [`skills/dsh-doc/references/plugin-development.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/plugin-development.md)
-  —— 在创造模式里临时探测/实验插件时的动态 Cordis 开发方法。
+  —— 在智能体模式里临时探测/实验插件时的动态 Cordis 开发方法。
 
 ## 2. dsh-gui 工程特有的 preset 目录结构与安装方式
 
@@ -299,7 +306,7 @@ persona 不发布服务，可以裸放。Windows 上同一 group 里另有 `term
   自动生效。
 - 按 id 覆盖既有行时，`name` 不做锚定、保持字面值。
 - 需要随 preset 分发的本地脚本或资源，由安装脚本落到 profile 目录（或其他可解析
-  位置），或在行内用 `!!js` 求值出绝对路径：随包 `cordis` 声明就用 `!!js` 从
+  位置），或在行内用 `!!js` 求值出绝对路径：随包 `ptc` / `standard` 声明就用 `!!js` 从
   `@deepseek-ai/dsh-agent-preset/package.json` 解出自己的 `skills/` 目录。
 
 ### 3.6 复制优先与校验
@@ -318,9 +325,9 @@ persona 不发布服务，可以裸放。Windows 上同一 group 里另有 `term
    新开会话选该 preset，确认工具表与 persona。声明在启动时激活，挂载失败在选择
    之前就出现在 roster 里，据此回改 `config.plugins`。
 5. Web 端的 preset 页面只读（`View configuration` 把声明渲染成 YAML，失败时定位到
-   出错行），创作走创造模式：它在对话里编写 bundle 并用 `plugin_manager` 安装
+   出错行），创作走「智能体模式」（`ptc`）：它在对话里编写 bundle 并用 `plugin_manager` 安装
    （[`packages/client/ui-agent-preset/README.md`](../../../deepseek-harness/packages/client/ui-agent-preset/README.md)）。
-   在创造模式里得到的最终 `config.plugins` 要抄回 `presets/<id>/install.mjs`。
+   在智能体模式里得到的最终 `config.plugins` 要抄回 `presets/<id>/install.mjs`。
 
 ### 3.7 不要放进 preset 的东西
 
@@ -359,12 +366,12 @@ persona 不发布服务，可以裸放。Windows 上同一 group 里另有 `term
 
 **deepseek-harness 侧**
 
-- [`packages/bundle/web-app/presets/`](../../../deepseek-harness/packages/bundle/web-app/presets) —— 随包 `standard`/`ptc`/`minimal`/`cordis` 声明的真源与注释。
+- [`packages/bundle/web-app/presets/`](../../../deepseek-harness/packages/bundle/web-app/presets) —— 随包 `standard`/`ptc`/`minimal`/`chat` 声明的真源与注释。
 - [`packages/preset/agent-preset/README.md`](../../../deepseek-harness/packages/preset/agent-preset/README.md) —— 声明字段与注册接口契约。
 - [`packages/preset/agent-preset-registry/README.md`](../../../deepseek-harness/packages/preset/agent-preset-registry/README.md) —— 注册、代际、挂载审计与泄漏拒绝。
 - [`packages/preset/README.md`](../../../deepseek-harness/packages/preset/README.md) —— preset 包族与宿主/agent 平面总览。
-- [`packages/preset/agent-preset/skills/dsh-doc/SKILL.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/SKILL.md) —— 创造模式文档与插件开发 skill 入口。
-- [`packages/preset/agent-preset/skills/dsh-doc/references/compositions.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/compositions.md) —— 创造模式组合编辑权威参考。
+- [`packages/preset/agent-preset/skills/dsh-doc/SKILL.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/SKILL.md) —— 智能体模式文档与插件开发 skill 入口。
+- [`packages/preset/agent-preset/skills/dsh-doc/references/compositions.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/compositions.md) —— 智能体模式组合编辑权威参考。
 - [`packages/preset/agent-preset/skills/dsh-doc/references/composition-reference.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/composition-reference.md) —— Loader YAML 方言与可安装包清单。
-- [`packages/preset/agent-preset/skills/dsh-doc/references/plugin-development.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/plugin-development.md) —— 创造模式动态插件实验权威参考。
+- [`packages/preset/agent-preset/skills/dsh-doc/references/plugin-development.md`](../../../deepseek-harness/packages/preset/agent-preset/skills/dsh-doc/references/plugin-development.md) —— 智能体模式动态插件实验权威参考。
 - [`docs/cordis-primer.md`](../../../deepseek-harness/docs/cordis-primer.md) —— Cordis 插件/服务/事件/realm 基础。

@@ -22,15 +22,19 @@
  * install time. A shared version constant would point some package at a version
  * that does not exist.
  *
- * The harness dsh-v0.4.0-rc.1 admission gate reads a package's `engines.dsh`
+ * The harness dsh-v0.4.1-alpha.1 admission gate reads a package's `engines.dsh`
  * first and only falls back to its dsh peer ranges when that field is absent.
  * The three packages declare no `engines.dsh`; the manager's dsh peer
- * `>=0.2.3-alpha.2` has no upper bound and the skins published for the 0.4
- * line declare `>=0.4.0-alpha.1 <0.4.1-0`. All three ranges admit the pinned
- * runtime, so no package needs an exemption; the exact versions still come
- * from each package's registry `latest` subject to the release-age window.
- * The skins also record their DSH compatibility in `skin.json` (shown by the
- * manager only, never read by the gate).
+ * `>=0.2.3-alpha.2` has no upper bound and admits the pinned runtime, while
+ * the skins' current `0.4.0-rc.1` releases declare `>=0.4.0-rc.1 <0.4.1-0`,
+ * whose upper bound excludes `0.4.1-alpha.1` and upstream has published no
+ * release covering `0.4.1-alpha.1`. The two skin installs therefore pass
+ * `exempt` (see SKIN_EXEMPT_REASON) and accept their exact versions' risk
+ * until upstream publishes a version compatible with `0.4.1-alpha.1`; the
+ * exemption is keyed by exact package and runtime versions, so the next
+ * harness upgrade invalidates it. The skins also record their DSH
+ * compatibility in `skin.json` (shown by the manager only, never read by the
+ * gate).
  *
  * Skin mutual exclusion is the manager's own job: on the first restart after
  * installing it detects "two skins enabled at once" and atomically falls back
@@ -59,14 +63,20 @@ import { pinnedPath, ROOT, run, WEB_HOME } from '../../scripts/toolchain.mjs'
 const ID = 'deep-whale'
 
 /**
+ * Reason both skin installs accept their exact version although its declared
+ * dsh peer excludes the pinned runtime.
+ */
+const SKIN_EXEMPT_REASON = 'Both skins\' current 0.4.0-rc.1 releases declare the peer @deepseek-ai/dsh >=0.4.0-rc.1 <0.4.1-0, whose <0.4.1-0 upper bound excludes the pinned dsh-v0.4.1-alpha.1, and upstream has published no release compatible with 0.4.1-alpha.1; the exact version is accepted as risked until upstream publishes a compatible release. The exemption is keyed by exact package version and exact runtime version, so the next harness upgrade invalidates it.'
+
+/**
  * The three packages in upstream install order (manager first, then the two
- * skins), each tracking its own registry `latest` and admitted by its own
- * declared dsh range.
+ * skins), each tracking its own registry `latest`. Only the skins carry
+ * `exempt`: the manager's unbounded dsh peer admits the pinned runtime.
  */
 const SKIN_SPECS = [
   { spec: '@smalltailqwq/dsh-client-ui-skin-deep-whale-manager@latest' },
-  { spec: '@smalltailqwq/dsh-client-ui-skin-maid-atelier@latest' },
-  { spec: '@smalltailqwq/dsh-client-ui-skin-orca-link@latest' },
+  { spec: '@smalltailqwq/dsh-client-ui-skin-maid-atelier@latest', exempt: SKIN_EXEMPT_REASON },
+  { spec: '@smalltailqwq/dsh-client-ui-skin-orca-link@latest', exempt: SKIN_EXEMPT_REASON },
 ]
 
 /** Keys the retired `@dsh-external/*` placeholder scope left behind. */
@@ -128,8 +138,8 @@ function removeLegacyPlaceholderLinks(dshHome) {
   if (readdirSync(scopeDir).length === 0) removeTree(scopeDir)
 }
 
-for (const { spec } of SKIN_SPECS) {
-  await installNpmPlugin({ id: ID, packageSpec: spec })
+for (const { spec, exempt } of SKIN_SPECS) {
+  await installNpmPlugin({ id: ID, packageSpec: spec, exempt })
 }
 
 const dshHome = process.env.DSH_HOME ?? WEB_HOME

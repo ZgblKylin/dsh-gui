@@ -23,7 +23,7 @@
  * - the build command is `npm run build:desktop` throughout (the shell's note
  *   names the shell's own full rebuild, which is not the desktop app's build);
  * - the workspace note states that dsh-ai-update already selected the dsh-gui
- *   workspace and switched the session to the 「创造模式」 preset, instead of
+ *   workspace and switched the session to the 「智能体模式」 (ptc) preset, instead of
  *   asking the model to confirm a workspace the shell cannot select;
  * - the acceptance gate keeps the shell's criteria verbatim in substance:
  *   verify in the `.staging/dsh-gui` worktree first, add a computer-use check
@@ -93,9 +93,9 @@ function npmRequirementFor(projects: readonly UpdateProject[]): string {
 /**
  * Closing facts shared by every AI-update prompt: the paths are relative to the
  * repository root, and the session dsh-ai-update prepared already runs in that
- * workspace under the creator preset.
+ * workspace under the Agent Mode (ptc) preset.
  */
-export const AI_UPDATE_WORKSPACE_NOTE = '注意：以上路径均相对于 dsh-gui 仓库根目录。本次会话由 dsh-ai-update 在项目首页选中 dsh-gui 目录并自动切到「创造模式」预设，工作区就是该仓库（包含 plugins/、presets/、deepseek-harness/ 等目录的目录）。'
+export const AI_UPDATE_WORKSPACE_NOTE = '注意：以上路径均相对于 dsh-gui 仓库根目录。本次会话由 dsh-ai-update 在项目首页选中 dsh-gui 目录并自动切到「智能体模式」（ptc）预设，工作区就是该仓库（包含 plugins/、presets/、deepseek-harness/ 等目录的目录）。'
 
 /**
  * Closing gate of every AI-update prompt: what "verified in the staging

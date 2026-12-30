@@ -122,7 +122,7 @@ browser.
   opens the system default browser. The dialog recommends AI-sync updates:
   each updatable submodule or npm plugin row and the bottom bar offer an
   **AI 更新** button that returns to the project home screen, selects the
-  dsh-gui directory there, selects the 「创造模式」(cordis) preset, and
+  dsh-gui directory there, selects the 「智能体模式」(ptc) preset, and
   prefills a prompt that asks the agent to sync the submodule(s) to the chosen
   target — for an npm plugin row, to raise an exact `packageSpec` or to re-run
   a latest-tracking wrapper — and verify the result in the
@@ -171,7 +171,7 @@ served by `dsh-desktop-tabs` (below) and share their configuration and remote
 - **`dsh-ai-update`** — browser-half bridge behind the update dialog's AI
   update buttons: receives the shell's `dsh-gui:ai-update` message, returns
   to the new-session home, selects the dsh-gui workspace, auto-selects the
-  「创造模式」(cordis) preset for the blank session (a refusal fails the
+  「智能体模式」(Agent Mode, ptc) preset for the blank session (a refusal fails the
   request instead of silently using the default), and prefills the composer
   with the update prompt — never creating a session directly (see
   `plugins/ai-update/dsh-ai-update/docs/`).

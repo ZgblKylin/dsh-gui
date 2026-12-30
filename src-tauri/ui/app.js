@@ -2353,7 +2353,7 @@ function updateRow(project, checking) {
       ai.textContent = "AI 更新";
       ai.title = tagLocked
         ? "当前正处在 tag（远端没有更新的 tag）；AI 更新会把 tag 移到非 tag 的最新提交，不建议执行。如需跟进请用「更新」流程"
-        : "回到项目首页选中 dsh-gui 目录，自动选中「创造模式」预设并预填 /dsh-gui-update 提示词（发送前可再改）";
+        : "回到项目首页选中 dsh-gui 目录，自动选中「智能体模式」预设并预填 /dsh-gui-update 提示词（发送前可再改）";
       if (tagLocked) ai.disabled = true;
       action.append(mode, changelog, button, ai);
     }
@@ -2481,7 +2481,7 @@ function updateNpmRow(project, checking) {
   ai.dataset.updateId = project.id;
   ai.textContent = "AI 更新";
   ai.title =
-    "回到项目首页选中 dsh-gui 目录，自动选中「创造模式」预设并预填 /dsh-gui-update 提示词（发送前可再改）";
+    "回到项目首页选中 dsh-gui 目录，自动选中「智能体模式」预设并预填 /dsh-gui-update 提示词（发送前可再改）";
   action.append(changelog, button, ai);
   row.append(info, action);
   return row;
@@ -3098,7 +3098,7 @@ async function openChangelog(projectId) {
 /* ── AI update (项目首页选中 dsh-gui + 预填充提示词) ─────── */
 // The shell only builds the message; the dsh-ai-update browser plugin inside
 // the harness tab webview returns the page to the new-session home, selects
-// the dsh-gui workspace there, selects the 「创造模式」(cordis) preset on the
+// the dsh-gui workspace there, selects the 「智能体模式」(ptc) preset on the
 // resulting blank session, and prefills the composer draft. It replies with a
 // result message that ui/view-bridge.js forwards to the shell over IPC (see
 // postAiUpdateRequest).

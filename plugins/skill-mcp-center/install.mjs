@@ -21,12 +21,12 @@
  * double-mount）。
  *
  * 准入：manifest 没有 `engines.dsh`，app-boot 闸门逐条比对 `@deepseek-ai/dsh*`
- * peer：当前 0.8.4 发布的 `dsh-skill`、`dsh-tools`、`dsh-client-connection` 为
- * `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0`，上界不接纳本仓库 pin 的
- * `dsh-v0.4.0-rc.1`。0.8.5 已追加 `>=0.4.0-alpha.1 <0.4.1-0` 接纳 0.4 线，但仍在
- * 24 小时 release-age 窗口内；wrapper 为当前选中的 0.8.4 传 `exempt` 按精确版本
- * 接受风险，过窗后重跑会选中 0.8.5 并可删 `exempt`。例外随下一次 harness 升级
- * 自动失效。
+ * peer：当前窗口选中的也是 registry latest 的 0.8.5 发布的 `dsh-skill`、`dsh-tools`、
+ * `dsh-client-connection` 为
+ * `>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-alpha.1 <0.4.1-0`，
+ * 上界 `<0.4.1-0` 仍不接纳本仓库 pin 的 `dsh-v0.4.1-alpha.1`，上游尚无更新版本；
+ * wrapper 为当前选中的 0.8.5 传 `exempt` 按精确版本接受风险。例外随下一次 harness
+ * 升级自动失效。
  *
  * npm 包名会由共享流水线登记到 `<DSH_HOME>/gui/npm-installs.json`，桌面壳的更新
  * 检查据此区分 npm 安装与源码安装（见 `scripts/plugin-install.mjs` 的
@@ -43,11 +43,12 @@ await installNpmPlugin({
   id: 'skill-mcp-center',
   packageSpec: '@max-null/dsh-skill-mcp-center@latest',
   exempt:
-    'The @max-null/dsh-skill-mcp-center 0.8.4 release selected by the release-age '
-    + 'window declares its @deepseek-ai/dsh* peers as >=0.1.1-rc.1 <0.3.0 || '
-    + '>=0.3.0-rc.2 <0.4.0-0, whose upper bound excludes the pinned dsh-v0.4.0-rc.1 '
-    + 'runtime. The 0.8.5 latest adds >=0.4.0-alpha.1 <0.4.1-0 but is still inside '
-    + 'the 24h window. The exact version is accepted as risked until the window '
-    + 'admits 0.8.5. The exemption is keyed by exact package version and exact '
-    + 'runtime version, so the next harness upgrade invalidates it.',
+    'The @max-null/dsh-skill-mcp-center 0.8.5 release selected by the release-age '
+    + 'window (also the registry latest) declares its @deepseek-ai/dsh* peers as '
+    + '>=0.1.1-rc.1 <0.3.0 || >=0.3.0-rc.2 <0.4.0-0 || >=0.4.0-alpha.1 <0.4.1-0, '
+    + 'whose <0.4.1-0 upper bound excludes the pinned dsh-v0.4.1-alpha.1 runtime, '
+    + 'and upstream has published no newer release. The exact version is accepted '
+    + 'as risked until upstream widens the range. The exemption is keyed by exact '
+    + 'package version and exact runtime version, so the next harness upgrade '
+    + 'invalidates it.',
 })

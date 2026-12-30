@@ -142,7 +142,7 @@ AI 汇总成功时副标题为 `由 dsh AI 汇总 · N 条提交 · {from} → {
 
 可发起 AI 更新的行：顶层 `dsh-gui` 行不进入 AI 流程（行内按钮灰显，批量时也被过滤，顶层只走就地 git 更新）；git 行中当前正好停留在某个 tag、而远端只有更新的提交没有更新的 tag（`behind && announce === false`）的行同样灰显，提示改用「更新」；npm 行只要 `behind` 且无错误即可进入 AI 流程（它没有 tag 目标，tag 保留规则不适用）。
 
-目标工作区选择与「创造模式」预设由 `dsh-ai-update` 承担（该插件已在 desktop profile 中，见 [update-check.md](update-check.md) 的「AI 更新的提示词与预设」）；提示词由 client 半的 `ai-prompt.ts` 生成，`/dsh-gui-update` skill 手势与验收门槛（先在验证 worktree `.staging/dsh-gui` 中验证——本仓库的 git worktree，检出工作分支 `staging/verify`，适配改动直接提交在该分支、无需审批；含 harness 时用 computer use 验证 GUI；报告并取得用户审批后再把工作分支合并回主分支实装）保留，构建命令统一写成 `npm run build:desktop`。git 行保持原提示词（含 harness 专用与合并提示词）；npm 行的提示词说明包名、安装脚本、当前版本与 registry 目标，精确 pin 行要求把安装脚本中的 `packageSpec` 改到目标版本，`@latest` 行要求重新执行安装脚本装入最新版、不改写版本号；两类都保证当前 profile 与重新部署的新设备装到同一版本。批量提示词按行类型分组。
+目标工作区选择与「智能体模式」（`ptc`）预设由 `dsh-ai-update` 承担（该插件已在 desktop profile 中，见 [update-check.md](update-check.md) 的「AI 更新的提示词与预设」）；提示词由 client 半的 `ai-prompt.ts` 生成，`/dsh-gui-update` skill 手势与验收门槛（先在验证 worktree `.staging/dsh-gui` 中验证——本仓库的 git worktree，检出工作分支 `staging/verify`，适配改动直接提交在该分支、无需审批；含 harness 时用 computer use 验证 GUI；报告并取得用户审批后再把工作分支合并回主分支实装）保留，构建命令统一写成 `npm run build:desktop`。git 行保持原提示词（含 harness 专用与合并提示词）；npm 行的提示词说明包名、安装脚本、当前版本与 registry 目标，精确 pin 行要求把安装脚本中的 `packageSpec` 改到目标版本，`@latest` 行要求重新执行安装脚本装入最新版、不改写版本号；两类都保证当前 profile 与重新部署的新设备装到同一版本。批量提示词按行类型分组。
 
 ## 明确不做的项
 

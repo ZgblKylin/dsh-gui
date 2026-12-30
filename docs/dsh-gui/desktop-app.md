@@ -135,6 +135,8 @@ Electron 与 electron-builder 的下载镜像不硬编码，而是从 npm regist
 
 当前补丁覆盖三处上游步骤：DevTools 的发布（`rename` 对 `EPERM`、`EACCES` 与 `EBUSY` 逐次退避重试，重试耗尽后改用递归复制），打包链末尾 packaged-runtime smoke 的受控跳过（见「已知上游缺陷与规避」），以及 app-cast Windows helper 的编译（其 C++/WinRT 源仍包含 `<experimental/coroutine>`，MSVC 14.52 会把它变成 `STL1011` 静态断言，补丁给 `cl` 增加 `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` 定义）。带 `env` 的补丁项只在该环境变量非空时应用；`build-desktop` 在进入构建链前把两处 smoke 的变量默认设为 `1`，因此两条跳过默认生效，把变量设为空字符串即恢复原行为。升级 `deepseek-harness` 后若锚点失配，按新文件内容更新 `SOURCE_PATCHES`。
 
+自 `dsh-v0.4.1-alpha.1` 起上游打包链自带 Electron 44.11.5 的原生焦点补丁（`apps/desktop/packaging/electron-focus-patch/`，在 electron-builder 复制与签名之前应用，独立于本仓库的 `SOURCE_PATCHES`），本仓库的构建期补丁不涉及它。
+
 ## 未签名与 SmartScreen
 
 `package:desktop:win:x64:unsigned` 的免签名目标只接受 `win-x64`，是没有签名证书与令牌时唯一可用的打包路径。产物落在 `unsigned-artifacts`，文件名带 `-unsigned` 后缀，`DeepSeek Harness.exe` 未数字签名。

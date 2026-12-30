@@ -31,7 +31,7 @@ npm 插件行的线协议字段：`kind` 为 `"npm"`、`packageName` 为包名�
 
 ## AI 更新的提示词与预设
 
-「AI 更新」/「AI 更新全部」启动后，dsh-ai-update 浏览器半（`plugins/ai-update/dsh-ai-update/src/client/index.ts`）在落地空白会话上自动调用 `ctx.remote.agentPresets.select(sessionId, 'cordis')` 选中 **「创造模式」**（harness 内置 `cordis` preset，提供运行时检查、插件实验与 preset 创作指导），再预填升级提示词；选择被拒绝时请求失败返回错误，而不是静默落到默认预设。用户发送前仍可自行切换预设 chip。
+「AI 更新」/「AI 更新全部」启动后，dsh-ai-update 浏览器半（`plugins/ai-update/dsh-ai-update/src/client/index.ts`）在落地空白会话上自动调用 `ctx.remote.agentPresets.select(sessionId, 'ptc')` 选中 **「智能体模式」**（Agent Mode，`ptc`；上游自 `dsh-v0.4.1-alpha.1` 起移除了内置创造模式，`ptc` 是默认的智能体模式组合，含 `tool-cordis`、`tool-registry-ptc`、`tool-plugin-manager` 等），再预填升级提示词；选择被拒绝时请求失败返回错误，而不是静默落到默认预设。用户发送前仍可自行切换预设 chip。
 
 提示词由 `src-tauri/ui/app.js` 生成（`buildAiUpdatePrompt`、`buildNpmPluginPrompt` 与两个基座提示词构造器），以 `/dsh-gui-update` skill 手势开头：host 侧的 `dsh-tool-skill` 会把该 skill 的内容注入会话，升级流程全部由该 skill 承载，提示词只补充模块名、路径、当前版本、更新目标，以及 skill 无法从对话框得知的验收门槛（`AI_UPDATE_GATE_NOTE`，单模块、npm 插件单行、仅 harness、批量与 harness 合并这几类提示词都带这段）：
 

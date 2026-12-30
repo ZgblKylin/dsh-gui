@@ -50,7 +50,7 @@ name `dsh-you-should-know`），因此 `dsh plugin add` 会把它 reconcile 进
 - **准入**：manifest 没有 `engines.dsh`，闸门按 `@deepseek-ai/dsh*` peer 判定：
   `@deepseek-ai/dsh-agent`、`dsh-client-connection`、`dsh-llm`、`dsh-session`、
   `dsh-storage-domain` 五条均为 `>=0.2.0-rc.2 <0.3.0-0`，上界不接纳本仓库 pin 的
-  `dsh-v0.3.0-rc.2`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
+  `dsh-v0.4.1-alpha.1`，`install.mjs` 因此传 `exempt` 按精确版本接受风险
   （`compatibility.json` 记录该例外，随下一个 harness 版本失效），安装期预检与启动期
   挂载都通过。
 - **`@deepseek-ai/cordis` peer**：非 dsh 相关 peer，闸门不评估；`^4.0.4 ||
@@ -113,7 +113,7 @@ node ..\.harness\node_modules\@deepseek-ai\dsh\lib\bin.js --profile web --dump-c
 - 自动观察会额外调用模型（即使没有展示提醒也可能产生用量），且当前固定使用完整会话
   上下文、不裁剪——这是上游行为，不是本 wrapper 可配置项；通过关闭自动观察、增大步长
   或设置每轮上限控制。
-- 当前 pinned 的 0.3 系列 harness 不在上游兼容声明内，由 `exempt` 精确版本例外安装；
+- 当前 pinned 的 0.4 系列 harness 不在上游兼容声明内，由 `exempt` 精确版本例外安装；
   上游抬高区间后删掉 `exempt` 即可。升级 harness 后如准入闸门或启动期挂载失败，
   优先复核包 README 的兼容声明。
 - 上游以 `github:` spec 安装时靠 `prepare` 脚本现场构建；本 wrapper 固定 npm 发布包，
