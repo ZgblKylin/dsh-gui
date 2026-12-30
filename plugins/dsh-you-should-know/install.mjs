@@ -23,9 +23,9 @@
  * 准入：manifest 没有 `engines.dsh`，app-boot 闸门逐条比对 `@deepseek-ai/dsh*` peer：
  * `@deepseek-ai/dsh-agent`、`dsh-client-connection`、`dsh-llm`、`dsh-session`、
  * `dsh-storage-domain` 五条都是 `>=0.2.0-rc.2 <0.3.0-0`，上界不接纳本仓库 pin 的
- * harness `dsh-v0.4.0-rc.1`，上游尚无覆盖 0.4 线的发布，因此本 wrapper 传
- * `exempt` 按精确版本接受风险；例外按「精确包版本 + 精确运行时版本」生效，下一次
- * harness 升级自动失效。
+ * harness `dsh-v0.4.1-alpha.1`，上游尚无兼容当前版本的发布（registry 只有 0.1.0），
+ * 因此本 wrapper 传 `exempt` 按精确版本接受风险；例外按「精确包版本 + 精确运行时
+ * 版本」生效，下一次 harness 升级自动失效。
  *
  * 其余声明与当前运行时的差异，均不影响加载：
  * - `@deepseek-ai/cordis` peer 为 `^4.0.4 || ^4.0.5-alpha.1`（derivs Config schema
@@ -53,8 +53,8 @@ await installNpmPlugin({
   packageSpec: 'dsh-you-should-know@latest',
   exempt:
     'The current dsh-you-should-know release declares five @deepseek-ai/dsh* peers at '
-    + '>=0.2.0-rc.2 <0.3.0-0, whose upper bound excludes the pinned dsh-v0.4.0-rc.1 '
-    + 'runtime, and upstream has published no release covering the 0.4 line; the exact '
+    + '>=0.2.0-rc.2 <0.3.0-0, whose upper bound excludes the pinned dsh-v0.4.1-alpha.1 '
+    + 'runtime, and upstream has published no release compatible with it; the exact '
     + 'version is accepted as risked until upstream widens the range. The exemption is '
     + 'keyed by exact package version and exact runtime version, so the next harness '
     + 'upgrade invalidates it.',

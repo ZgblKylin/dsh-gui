@@ -32,11 +32,13 @@ harness plugin usable without dsh-gui.
   a fresh session is only minted when the workspace has none — the same
   behavior as clicking the workspace on the home screen. The plugin never
   calls session create directly.
-- The 「创造模式」(cordis) preset IS auto-selected for the blank session via
+- The 「智能体模式」(Agent Mode, `ptc`) preset IS auto-selected for the blank session via
   `ctx.remote.agentPresets.select` (see the header comment of
   `src/client/index.ts`): a refusal fails the request instead of silently
   running under the deployment default, and the user can still switch the
-  preset chip before sending.
+  preset chip before sending. Since `dsh-v0.4.1-alpha.1` the harness removed
+  the built-in Creator preset (`cordis`); `ptc` is the default Agent Mode
+  composition.
 - The draft is written through conversation.input.for(actx).setDraft, the
   same single-write path the composer uses; the user reviews and sends it.
 

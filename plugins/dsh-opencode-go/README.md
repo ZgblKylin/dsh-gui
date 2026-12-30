@@ -34,9 +34,13 @@ bundle 层自己挂载；wrapper **不写** `cordis.patch.yml` insert（手写�
 
 ## 兼容性
 
-当前 `engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0`，接纳本仓库 pin 的 harness
-`dsh-v0.3.0-rc.2`，不需要 `exempt`；`engines.node` 为 `^22.19.0 || >=24.0.0`，与
-harness 的 Node 区间相容。安装期准入闸门只读 `engines.dsh`。插件使用 harness 的
+当前窗口选中的 0.7.15（registry latest 0.7.16 仍在 24h 窗口内，两者 `engines.dsh`
+相同）的 `engines.dsh` 为 `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0`，接纳
+本仓库 pin 的 harness `dsh-v0.4.1-alpha.1`，不需要 `exempt`；`engines.node` 为
+`^22.19.0 || >=24.0.0`，与
+harness 的 Node 区间相容。残余风险：0.7.15 的 `@deepseek-ai/cordis` peer 仍为
+`~4.2.0 || ~4.2.2-alpha.3`、`@deepseek-ai/schemastery` 仍为旧区间（0.7.16 才加入
+`~4.3.1-alpha.1` / `~0.4.1-alpha.1`），这两条非 dsh peer 不进准入闸门。安装期准入闸门只读 `engines.dsh`。插件使用 harness 的
 公开 manifest 约定（`dsh.bundle`、`dsh.client`）与 Cordis 服务，与 dsh-gui 无耦合，
 可在只装 `deepseek-harness` 的环境直接 `dsh plugin add dsh-opencode-go` 加载。
 

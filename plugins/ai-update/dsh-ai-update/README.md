@@ -9,11 +9,12 @@ session WITHOUT creating one itself:
    then the first registered workspace) — the standard workspace pick reuses
    the workspace's existing blank session, and only mints a fresh one when the
    workspace has none, exactly like clicking the workspace on the home screen;
-2. opens that blank session and auto-selects the 「创造模式」(creator) preset
-   for it via `ctx.remote.agentPresets.select(sessionId, 'cordis')` — the
-   same selection the hero chip's pick and the settings creator-draft entry
-   make — so the AI-update work runs under the creator's composition
-   (runtime inspection, plugin experiments, preset authoring guidance). A
+2. opens that blank session and auto-selects the 「智能体模式」(Agent Mode)
+   preset for it via `ctx.remote.agentPresets.select(sessionId, 'ptc')` — the
+   same selection the hero chip's pick makes — so the AI-update work runs
+   under the Agent Mode composition (runtime inspection, plugin experiments,
+   plugin manager tools). Since `dsh-v0.4.1-alpha.1` the harness no longer
+   ships the built-in Creator preset (`cordis`). A
    refusal fails the request instead of silently running under another
    preset; the user may still change the preset chip before sending.
 3. prefills the composer draft with the prompt built by the shell;

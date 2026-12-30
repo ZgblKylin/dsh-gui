@@ -76,9 +76,10 @@ await installNpmPlugin({
 // skill-explorer：DSH 技能中心面板，按来源（bundled/project/user/custom/runtime）
 // 浏览已加载技能、启停、创建与删除。v0.4.38 起技能中心使用原生布局座位面板，
 // dsh.client.inject 含 @deepseek-ai/dsh-client-ui-layout（由官方 web-app bundle
-// 的 ui-layout 行提供，声明 main 与 sidebar.panellist 座位）；manifest 无
-// engines.dsh，三包 0.4.38 的 peer `@deepseek-ai/dsh >=0.4.0-alpha.2` 覆盖
-// pinned harness 0.4.0-rc.1，无需 exempt。
+// 的 ui-layout 行提供，声明 main 与 sidebar.panellist 座位）；三包窗口选中的
+// 0.4.41（registry latest 0.4.44 仍在 24h 窗口内）的 engines.dsh 与
+// `@deepseek-ai/dsh` peer 均为 >=0.4.0-rc.2，接纳 pinned harness
+// 0.4.1-alpha.1，无需 exempt。
 await installNpmPlugin({
   id: 'dsh-skill-explorer',
   packageSpec: '@linxin666/dsh-client-ui-skill-explorer@latest',

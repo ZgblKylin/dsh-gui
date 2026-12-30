@@ -16,9 +16,14 @@
  * `dsh.profile.bundles`，由 bundle 层自己挂载——本脚本不写手工
  * `cordis.patch.yml` insert（那会 double-mount）。
  *
- * 准入：当前 release-age 窗口选中的 0.7.12 与 registry latest 0.7.14 的
+ * 准入：当前 release-age 窗口选中的 0.7.15 与 registry latest 0.7.16 的
  * `engines.dsh` 均为 `>=0.3.0-rc.1 <0.4.0-0 || >=0.4.0-alpha.1 <0.5.0-0`，接纳
- * 本仓库 pin 的 `dsh-v0.4.0-rc.1`，因此无需 `exempt`。
+ * 本仓库 pin 的 `dsh-v0.4.1-alpha.1`，因此无需 `exempt`。
+ *
+ * 残余风险：0.7.15 的 `@deepseek-ai/cordis` peer 仍为
+ * `~4.2.0 || ~4.2.2-alpha.3`、`@deepseek-ai/schemastery` 仍为旧区间（0.7.16 才加入
+ * `~4.3.1-alpha.1` / `~0.4.1-alpha.1`）。这两条是非 dsh peer，不进准入闸门；当前
+ * 窗口选中 0.7.15，作为运行期风险记录。
  *
  * Target: `$DSH_HOME/profiles/<profile>`（`DSH_PLUGIN_PROFILE` 选择 profile，默认
  * `web`）。`DSH_HOME` 由桌面壳钉到 `<runtime-root>/.dsh`，显式覆盖由共享流水线
